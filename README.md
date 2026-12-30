@@ -5,72 +5,80 @@
 
 **LLM proposes, mathematics judges, RL investigates.**
 
-> **Current Status**: **Phase 0 (Contracts & Safe Scaffold)** in progress — see [docs/build-status.md](docs/build-status.md) for actual verified checks and limitations. Telemetry integration (Phase 1), reasoning core (Phase 2), RL training/evaluation (Phase 3), and full workbench UI (Phase 4) are **not implemented yet**.
+Status: **Phases 0–6 Implemented (v0.1.0-demo)** — see [docs/build-status.md](docs/build-status.md) for every **actual** passed and `NOT RUN` check. No fabricated benchmarks, telemetry, or provider claims.
 
 ---
 
+## Architecture Overview
+
+- **Modular monolith + separate async worker** sharing one Python 3.12 backend image (`backend/`).
+- **PostgreSQL 16** provides ACID multi-tenant persistence (compound FKs `(workspace_id, <entity_id>)`) AND the durable `FOR UPDATE SKIP LOCKED` job queue (lease recovery, jittered retry, DLQ).
+- **Pure reasoning core** (`backend/app/domain/`): AST-enforced one-way dependency rule (zero FastAPI, SQLAlchemy, HTTP, or LLM imports).
+- **Evidence Desk UI** (`frontend/`): React 18 + TypeScript + Vite + Tailwind v4 consuming OpenAPI-generated types, served same-origin behind **Caddy**.
+- **Isolated `lab` profile** (`compose.lab.yaml`): instrumented FastAPI `gateway`, `checkout`, `payment`, `loadgen`, hidden-truth `lab-controller`, `otel-collector`, `jaeger`, `loki`, `prometheus`, and `alertmanager`.
+- **Isolated `ml/` research env** (`ml/uv.lock`): Gymnasium environments, seeded tabular Q-learning, temperature scaling calibration, and fair baseline comparisons.
+
 ## Documentation
 
-- [Master Build Plan](ECHO-PROOF_Master_Build_Plan.md)
-- [Architecture](docs/architecture.md)
+- [Architecture & Sequence Diagrams](docs/architecture.md)
 - [ADR 0001 — Scope, Stack & Deviations](docs/adr/0001-scope.md)
 - [ADR 0002 — Auth, Sessions & Multi-Tenant Isolation](docs/adr/0002-auth-and-tenancy.md)
 - [Threat Model & Security Design](docs/security.md)
 - [API v1 Contract](docs/contracts/api-v1.md)
-- [Build Status & Test Log](docs/build-status.md)
+- [Operations & Deployment Runbook](docs/runbook.md)
+- [6-Minute Judge Demo Script](docs/demo.md)
+- [Build Status & Actual Verification Log](docs/build-status.md)
 - [Agent Guidelines](AGENTS.md)
 
-## Prerequisites
+## Quick Start
 
-- **Python 3.12** managed via [`uv`](https://docs.astral.sh/uv/) (note: avoid bare `python` if it maps to 3.10)
-- **Node.js 22+** and **pnpm 11+**
-- **PostgreSQL 16** (recommended via Docker Compose; avoid colliding with host port `5432`)
-- **Docker Desktop / WSL2** with Compose v2+
-
-## Quick Start (Phase 0)
-
-1. Generate a local `.env` with random secrets (never committed):
-   ```powershell
-   .\scripts\bootstrap.ps1
-   ```
-   *(Linux/WSL2: `bash scripts/bootstrap.sh`)*
-
-2. Start the default Compose profile (PostgreSQL, API, Worker, Caddy proxy on `http://127.0.0.1:8080`):
-   ```powershell
-   docker compose up --build -d
-   docker compose exec api alembic upgrade head
-   docker compose exec api python -m app.cli bootstrap-admin --email admin@echoproof.local --workspace "Default Operations"
-   ```
-   *(Password is read from `BOOTSTRAP_ADMIN_PASSWORD` in `.env` or prompted interactively — never hardcoded.)*
-
-3. Stop services:
-   ```powershell
-   docker compose down
-   ```
-
-## Local Development Without Docker Proxy
-
-Backend (`backend/`):
 ```powershell
-cd backend
-uv sync --python 3.12
-uv run ruff check .
-uv run mypy app tests
-uv run pytest tests/unit
+# 1. Generate local gitignored .env with random secrets
+.\scripts\bootstrap.ps1
+
+# 2. Start default platform stack (Postgres 127.0.0.1:15432, API, Worker, Caddy proxy)
+docker compose up --build -d
+
+# 3. Migrate DB & bootstrap initial ADMIN (reads credentials from .env)
+docker compose exec -T api alembic upgrade head
+$envMap = @{}; Get-Content .env | ForEach-Object { if ($_ -match '^([^#][^=]*)=(.*)$') { $envMap[$matches[1].Trim()] = $matches[2].Trim() } }
+docker compose exec -T -e BOOTSTRAP_ADMIN_PASSWORD="$($envMap['BOOTSTRAP_ADMIN_PASSWORD'])" api `
+  python -m app.cli bootstrap-admin --email "$($envMap['BOOTSTRAP_ADMIN_EMAIL'])" --workspace "$($envMap['BOOTSTRAP_WORKSPACE_NAME'])"
+
+# 4. Optional: start isolated live telemetry lab (10 containers)
+.\scripts\setup-lab.ps1
+docker compose -f compose.yaml -f compose.lab.yaml --profile lab up --build -d
 ```
 
-Frontend (`frontend/`):
+Open `http://127.0.0.1:8080` (or `PUBLIC_PROXY_PORT` in `.env` — local verified dev used `8088`). Stop everything cleanly with:
 ```powershell
-cd frontend
-pnpm install
-pnpm run lint
-pnpm run typecheck
-pnpm run test
-pnpm run build
+docker compose -f compose.yaml -f compose.lab.yaml --profile lab down
 ```
 
-## Privacy & Provider Configuration
+## Actual Measured Results (Not Targets)
 
-- **External LLM egress is OFF by default** (`LLM_PROVIDER=disabled`, `LLM_ALLOW_EXTERNAL_EGRESS=false`). When disabled, Phase 2+ runs in explicit `DEGRADED` deterministic template mode with `UNCALIBRATED` beliefs.
-- Retrievable integration credentials are encrypted at the application layer with versioned Fernet keys (`ENCRYPTION_KEYS`).
-- Ground truth / fault-injection controls live strictly in the isolated `lab` profile (Phase 1) with separate credentials and database.
+| Measurement | Actual Result | Context |
+|---|---|---|
+| Live Phase 1 E2E fault drill (`payment_outage`) | `25` unique evidence rows (`prometheus: 5, loki: 10, jaeger: 10`), `11` trace IDs, clean truth-leak scan | Real Docker lab → Alertmanager webhook → worker |
+| Deck 5-echo ablation (computed live) | Single `0.4627249357`, B3 naive 5 `0.9785783425` (drift `+0.5159`), lineage 5 `0.4627249357` (**drift `0.0`**) | Unit test + `ml/baselines.py` |
+| Toy preparatory-context check (horizon 2, 300 ep) | Greedy EIG cost `3.0` vs Q-learning cost **`1.2`** (`100%` acc) | Synthetic toy, NOT hardware |
+| Held-out baselines (`n=600`, `sim-split-v1.json`) | `two_step_risk_lookahead` **`-3.45`** (default, `90.8%` cov, `92.5%` sel acc) vs `greedy_eig` `-4.35`, `rl_tabular_q` `-4.60`, `random` `-6.37`, `cheapest` `-7.84` | Synthetic `IncidentRCASimEnv` |
+| Held-out calibration (`n=600`, fitted on `n=400`) | `T=1.0065`, raw `ECE=0.0257`, cal `ECE=0.0384` | Synthetic simulator |
+| Pure scorer + lineage (`500` obs × `30` runs) | `p50=4.779 ms`, **`p95=6.298 ms`**, `10` parallel (`100` obs) wall `10.865 ms` | Python 3.12 laptop |
+| Webhook ingress ack (`10 alerts/s`, `10s` = `100` HTTP) | `100/100` `202`, `0` dup jobs, `p50=12.64 ms`, **`p95=19.71 ms`** | Live Caddy → FastAPI → Postgres 16 |
+| Automated tests & secret scan | Backend **`37/37`** (`unit`+`integration`+`security`), Frontend **`3/3`**, ML **`5/5`**, secret scan **`0/131`** findings | Dedicated `echoproof_test` DB |
+
+### Explicitly `NOT RUN` / Known Limitations
+- **External Gemini API & RCAEval download**: disabled/opt-in by default (`LLM_PROVIDER=disabled`, `LLM_ALLOW_EXTERNAL_EGRESS=false`). System runs cleanly in explicit `DEGRADED_TEMPLATE` / `UNCALIBRATED` mode.
+- **Playwright E2E / automated Chrome screenshots (`1440×900`, `390px`)**: Playwright/Chromium not installed and Chrome remote debugging disabled (`DevToolsActivePort` missing).
+- **Full `60s` sustained webhook soak**: measured `10s` (`100` deliveries @ `10 alerts/s`).
+- **`lab-controller` truth store**: currently isolated in-memory inside the `lab-controller` container (separate network, `LAB_CONTROLLER_TOKEN`); durable separate DB storage planned as P2 improvement.
+- **Single-replica login rate limiter & RLS**: in-process limiter; tenant isolation enforced via server-derived `workspace_id` + scoped queries + DB composite FKs (PostgreSQL RLS not claimed).
+
+## Privacy & Security Defaults
+
+- Zero bundled passwords; initial admin created via CLI/env secret.
+- Argon2id hashes, opaque DB-hashed `HttpOnly` `SameSite=Lax` cookies, synchronizer CSRF + `Origin` checks.
+- Retrievable integration secrets encrypted via versioned Fernet (`ENCRYPTION_KEYS`); webhook bearer tokens HMAC-hashed and constant-time verified.
+- Strict SSRF host/port/IP allowlists + redirect rejection; fixed allowlisted query templates only (zero LLM shell/SQL/PromQL).
+- Ground truth strictly excluded from platform DB, telemetry, prompts, RL observations, and investigator UI.
