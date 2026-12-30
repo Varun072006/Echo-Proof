@@ -49,11 +49,11 @@ $AdminPass = New-HexSecret 16
 
 $Content = Get-Content -Path $ExamplePath -Raw
 $Content = $Content.Replace("CHANGE_ME_STRONG_DB_PASSWORD", $DbPass)
-$Content = $Content.Replace("CHANGE_ME_RANDOM_HEX_32_BYTES", $SessionPepper, [System.StringComparison]::Ordinal)
-# Replace second occurrence for CSRF_SECRET individually via regex
 $Lines = $Content -split "`r?`n"
 $Updated = foreach ($Line in $Lines) {
-  if ($Line.StartsWith("CSRF_SECRET=")) {
+  if ($Line.StartsWith("SESSION_PEPPER=")) {
+    "SESSION_PEPPER=$SessionPepper"
+  } elseif ($Line.StartsWith("CSRF_SECRET=")) {
     "CSRF_SECRET=$CsrfSecret"
   } elseif ($Line.StartsWith("ENCRYPTION_KEYS=")) {
     "ENCRYPTION_KEYS=v1:$FernetKey"

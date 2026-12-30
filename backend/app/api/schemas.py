@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.domain.contracts import IntegrationType, Role
 
@@ -15,9 +15,26 @@ class StrictDTO(BaseModel):
 
 
 class LoginRequest(StrictDTO):
-    email: EmailStr
+    email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=1, max_length=256)
     workspace_id: UUID | None = None
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_format(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if " " in cleaned or cleaned.count("@") != 1:
+            raise ValueError("Invalid email address format.")
+        local, domain = cleaned.split("@", 1)
+        if (
+            not local
+            or not domain
+            or "." not in domain
+            or domain.startswith(".")
+            or domain.endswith(".")
+        ):
+            raise ValueError("Invalid email address format.")
+        return cleaned
 
 
 class WorkspaceSummary(StrictDTO):
