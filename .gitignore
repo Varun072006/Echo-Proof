@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+backend/.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+.pnpm-store/
+
+# Secrets & local environment
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+secrets/
+
+# Databases & runtime data
+*.db
+*.sqlite
+*.sqlite3
+postgres-data/
+loki-data/
+jaeger-data/
+prometheus-data/
+
+# Artifacts & large ML outputs (keep manifests & READMEs)
+artifacts/*
+!artifacts/README.md
+datasets/raw/
+datasets/downloads/
+
+# Playwright / E2E outputs
+test-results/
+playwright-report/
+e2e/screenshots/*.tmp.*
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

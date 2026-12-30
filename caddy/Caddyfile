@@ -1,0 +1,33 @@
+# ECHO-PROOF DIAGNOSIS — Caddy Reverse Proxy (Same-Origin Frontend + API)
+# Listens on unprivileged port 8080 inside container (mapped to 127.0.0.1:8080 in dev).
+# In HTTPS deployed mode, terminate TLS via Caddy domain block and set HSTS.
+
+:8080 {
+	encode gzip zstd
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		-Server
+	}
+
+	# Health probes routed to API (internal / proxy-only)
+	handle /health/* {
+		reverse_proxy api:8000
+	}
+
+	# Versioned API routed same-origin
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	# Static SPA fallback
+	handle {
+		root * /srv/frontend
+		try_files {path} /index.html
+		file_server
+	}
+}

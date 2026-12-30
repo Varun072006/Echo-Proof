@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: echoproof_test
+          POSTGRES_USER: echoproof_app
+          POSTGRES_PASSWORD: ci_ephemeral_password_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U echoproof_app -d echoproof_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://echoproof_app:ci_ephemeral_password_only@127.0.0.1:5432/echoproof_test
+      DATABASE_URL: postgresql+psycopg://echoproof_app:ci_ephemeral_password_only@127.0.0.1:5432/echoproof_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - run: uv sync --frozen --python 3.12
+      - run: uv run ruff check .
+      - run: uv run mypy app tests
+      - run: uv run pytest tests/unit
+      - run: uv run pytest tests/integration
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.11.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+      - run: pnpm run test
+      - run: pnpm run build

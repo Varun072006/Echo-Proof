@@ -1,0 +1,17 @@
+# ECHO-PROOF DIAGNOSIS — Isolated Lab & Observability Profile (Phase 1 Placeholder)
+# Kept separate from default compose.yaml so low-RAM dev environments stay light
+# and production deployments NEVER enable lab fault-injection services.
+#
+# Services to be added in Phase 1 under `profiles: ["lab"]`:
+#   - lab-postgres (distinct DB & credentials from platform postgres)
+#   - gateway (FastAPI, instrumented with OTel + Prometheus)
+#   - checkout-v1 / checkout-v2 (FastAPI, deterministic version fault toggle)
+#   - payment (FastAPI dependency simulator)
+#   - loadgen (genuine HTTP traffic generator)
+#   - lab-controller (isolated truth store & LAB_CONTROLLER auth only)
+#   - otel-collector, prometheus, alertmanager, loki, jaeger (private lab net)
+#   - optional grafana under `profiles: ["lab-grafana"]`
+
+name: echoproof
+
+services: {}
