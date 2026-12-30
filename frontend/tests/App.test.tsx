@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { App } from '../src/app/App';
 
@@ -69,7 +69,7 @@ describe('Evidence Desk Phase 0 Auth Shell', () => {
       expect(screen.getByText(/Role: VIEWER/i)).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
-    screen.getByRole('button', { name: 'Settings' }).click();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Create integration/i })).toBeDisabled();
     });
@@ -110,7 +110,7 @@ describe('Evidence Desk Phase 0 Auth Shell', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Evaluation' })).toBeInTheDocument();
     });
-    screen.getByRole('button', { name: 'Evaluation' }).click();
+    fireEvent.click(screen.getByRole('button', { name: 'Evaluation' }));
     await waitFor(() => {
       expect(screen.getByText(/No computed evaluation artifact found/i)).toBeInTheDocument();
     });
