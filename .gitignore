@@ -28,6 +28,7 @@ frontend/coverage/
 *.pem
 *.key
 secrets/
+lab/secrets/
 
 # Databases & runtime data
 *.db

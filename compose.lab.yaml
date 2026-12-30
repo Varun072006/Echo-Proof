@@ -1,17 +1,181 @@
-# ECHO-PROOF DIAGNOSIS — Isolated Lab & Observability Profile (Phase 1 Placeholder)
-# Kept separate from default compose.yaml so low-RAM dev environments stay light
-# and production deployments NEVER enable lab fault-injection services.
-#
-# Services to be added in Phase 1 under `profiles: ["lab"]`:
-#   - lab-postgres (distinct DB & credentials from platform postgres)
-#   - gateway (FastAPI, instrumented with OTel + Prometheus)
-#   - checkout-v1 / checkout-v2 (FastAPI, deterministic version fault toggle)
-#   - payment (FastAPI dependency simulator)
-#   - loadgen (genuine HTTP traffic generator)
-#   - lab-controller (isolated truth store & LAB_CONTROLLER auth only)
-#   - otel-collector, prometheus, alertmanager, loki, jaeger (private lab net)
-#   - optional grafana under `profiles: ["lab-grafana"]`
+# ECHO-PROOF DIAGNOSIS — Isolated Lab & Observability Profile (Phase 1)
+# Opt-in via: docker compose -f compose.yaml -f compose.lab.yaml --profile lab up --build -d
+# Memory-tuned for laptop development (~7.6 GiB Docker VM).
+# NEVER enabled in production deployments.
 
 name: echoproof
 
-services: {}
+services:
+  gateway:
+    profiles: ["lab"]
+    build:
+      context: ./lab
+      dockerfile: Dockerfile
+    command: ["uvicorn", "services.sandbox:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      SERVICE_NAME: gateway
+      CHECKOUT_URL: http://checkout:8002
+      LAB_INTERNAL_CONTROL_TOKEN: ${LAB_INTERNAL_CONTROL_TOKEN:-lab-dev-internal-token}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+      LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
+    mem_limit: 128m
+    depends_on:
+      - checkout
+      - otel-collector
+      - loki
+    networks:
+      - lab
+
+  checkout:
+    profiles: ["lab"]
+    build:
+      context: ./lab
+      dockerfile: Dockerfile
+    command: ["uvicorn", "services.sandbox:app", "--host", "0.0.0.0", "--port", "8002"]
+    environment:
+      SERVICE_NAME: checkout
+      PAYMENT_URL: http://payment:8003
+      LAB_INTERNAL_CONTROL_TOKEN: ${LAB_INTERNAL_CONTROL_TOKEN:-lab-dev-internal-token}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+      LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
+    mem_limit: 128m
+    depends_on:
+      - payment
+      - otel-collector
+      - loki
+    networks:
+      - lab
+
+  payment:
+    profiles: ["lab"]
+    build:
+      context: ./lab
+      dockerfile: Dockerfile
+    command: ["uvicorn", "services.sandbox:app", "--host", "0.0.0.0", "--port", "8003"]
+    environment:
+      SERVICE_NAME: payment
+      LAB_INTERNAL_CONTROL_TOKEN: ${LAB_INTERNAL_CONTROL_TOKEN:-lab-dev-internal-token}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+      LOKI_PUSH_URL: http://loki:3100/loki/api/v1/push
+    mem_limit: 128m
+    depends_on:
+      - otel-collector
+      - loki
+    networks:
+      - lab
+
+  loadgen:
+    profiles: ["lab"]
+    build:
+      context: ./lab
+      dockerfile: Dockerfile
+    command: ["python", "-m", "services.loadgen"]
+    environment:
+      TARGET_URL: http://gateway:8001/api/order
+      LOADGEN_RPS: "1.5"
+    mem_limit: 96m
+    depends_on:
+      - gateway
+    networks:
+      - lab
+
+  lab-controller:
+    profiles: ["lab"]
+    build:
+      context: ./lab
+      dockerfile: Dockerfile
+    command: ["uvicorn", "services.controller:app", "--host", "0.0.0.0", "--port", "8090"]
+    environment:
+      LAB_CONTROLLER_TOKEN: ${LAB_CONTROLLER_TOKEN:-CHANGE_ME_LAB_CONTROLLER}
+      LAB_INTERNAL_CONTROL_TOKEN: ${LAB_INTERNAL_CONTROL_TOKEN:-lab-dev-internal-token}
+      GATEWAY_URL: http://gateway:8001
+      CHECKOUT_URL: http://checkout:8002
+      PAYMENT_URL: http://payment:8003
+    ports:
+      # Loopback only; requires LAB_CONTROLLER_TOKEN header.
+      - "127.0.0.1:18090:8090"
+    mem_limit: 96m
+    depends_on:
+      - gateway
+      - checkout
+      - payment
+    networks:
+      - lab
+
+  otel-collector:
+    profiles: ["lab"]
+    image: otel/opentelemetry-collector:0.114.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./lab/observability/otel-collector-config.yaml:/etc/otelcol/config.yaml:ro
+    mem_limit: 128m
+    depends_on:
+      - jaeger
+    networks:
+      - lab
+
+  jaeger:
+    profiles: ["lab"]
+    image: jaegertracing/all-in-one:1.63.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+      MEMORY_MAX_TRACES: "5000"
+    mem_limit: 192m
+    networks:
+      - lab
+      - internal
+
+  loki:
+    profiles: ["lab"]
+    image: grafana/loki:3.3.0
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+    volumes:
+      - ./lab/observability/loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+    mem_limit: 256m
+    networks:
+      - lab
+      - internal
+
+  prometheus:
+    profiles: ["lab"]
+    image: prom/prometheus:v2.55.1
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=2h"
+    volumes:
+      - ./lab/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./lab/observability/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 192m
+    depends_on:
+      - gateway
+      - checkout
+      - payment
+    networks:
+      - lab
+      - internal
+
+  alertmanager:
+    profiles: ["lab"]
+    image: prom/alertmanager:v0.27.0
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+    volumes:
+      - ./lab/secrets/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./lab/secrets/webhook_token:/etc/alertmanager/webhook_token:ro
+    mem_limit: 96m
+    depends_on:
+      - prometheus
+    networks:
+      - lab
+      - internal
+
+networks:
+  lab:
+    driver: bridge
+
+volumes:
+  loki_data:
+  prometheus_data:

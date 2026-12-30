@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -11,6 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.crypto import KeyRing, generate_opaque_token, hash_token
+from app.adapters.monitoring import JaegerAdapter, LokiAdapter, PrometheusAdapter
+from app.adapters.ssrf import SafeHTTPClient, SSRFBlockedError
 from app.api.errors import APIError
 from app.api.schemas import (
     IntegrationCreateRequest,
@@ -186,3 +189,80 @@ def create_integration(
         **base.model_dump(),
         webhook_bearer_token=webhook_plain,
     )
+
+
+@router.post("/{integration_id}/verify", response_model=IntegrationResponse)
+def verify_integration(
+    integration_id: UUID,
+    ctx: AuthContext = Depends(require_role(Role.ADMIN)),  # noqa: B008
+    db: Session = Depends(get_db),  # noqa: B008
+    settings: Settings = Depends(get_settings),  # noqa: B008
+) -> IntegrationResponse:
+    """Perform SSRF-safe read-only connectivity check against a workspace integration."""
+    row = db.execute(
+        select(Integration).where(
+            Integration.id == integration_id,
+            Integration.workspace_id == ctx.workspace_id,
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise APIError(
+            status_code=404,
+            code="INTEGRATION_NOT_FOUND",
+            message="Integration not found.",
+        )
+
+    now = datetime.now(UTC)
+    if row.integration_type == IntegrationType.ALERTMANAGER.value:
+        row.health_status = "CONFIGURED" if row.webhook_token_hash else "UNVERIFIED"
+        row.last_verified_at = now
+        db.commit()
+        db.refresh(row)
+        return _to_response(row)
+
+    if not row.base_url:
+        raise APIError(
+            status_code=422,
+            code="BASE_URL_REQUIRED",
+            message="Integration requires a base_url before verification.",
+        )
+
+    client = SafeHTTPClient(
+        allowed_hosts=settings.allowed_monitoring_hosts_list,
+        allowed_ports=settings.allowed_monitoring_ports_set,
+        timeout_seconds=float(settings.monitoring_request_timeout_seconds),
+        max_response_bytes=512 * 1024,
+        resolve_dns=True,
+    )
+    ok = False
+    reason = "unknown"
+    try:
+        if row.integration_type == IntegrationType.PROMETHEUS.value:
+            ok = PrometheusAdapter(row.base_url, client).verify()
+        elif row.integration_type == IntegrationType.LOKI.value:
+            ok = LokiAdapter(row.base_url, client).verify()
+        elif row.integration_type == IntegrationType.JAEGER.value:
+            ok = JaegerAdapter(row.base_url, client).verify()
+        else:
+            ok = True
+        reason = "ok" if ok else "unexpected_response"
+    except SSRFBlockedError as exc:
+        reason = f"ssrf_blocked:{exc}"
+    except Exception as exc:
+        reason = f"connect_failed:{type(exc).__name__}"
+
+    row.health_status = "HEALTHY" if ok else "UNREACHABLE"
+    row.last_verified_at = now
+    db.add(
+        AuditEvent(
+            workspace_id=ctx.workspace_id,
+            actor_user_id=ctx.user_id,
+            event_type="INTEGRATION_VERIFIED",
+            resource_type="integration",
+            resource_id=str(row.id),
+            details_json={"healthy": ok, "reason": reason[:160]},
+        )
+    )
+    db.commit()
+    db.refresh(row)
+    return _to_response(row)

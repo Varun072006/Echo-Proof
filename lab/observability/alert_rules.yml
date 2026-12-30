@@ -1,0 +1,39 @@
+groups:
+  - name: echoproof_lab_alerts
+    interval: 5s
+    rules:
+      - alert: GatewayHighErrorRate
+        expr: >-
+          sum(rate(http_requests_total{service="gateway",status=~"5.."}[1m]))
+          / clamp_min(sum(rate(http_requests_total{service="gateway"}[1m])), 1e-6) > 0.2
+        for: 10s
+        labels:
+          severity: critical
+          service: gateway
+          env: lab
+          mode: LAB
+        annotations:
+          summary: "High 5xx error rate detected on gateway"
+
+      - alert: CheckoutHighLatencyP95
+        expr: >-
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{service="checkout"}[1m])) by (le)) > 0.5
+        for: 10s
+        labels:
+          severity: warning
+          service: checkout
+          env: lab
+          mode: LAB
+        annotations:
+          summary: "Elevated p95 latency detected on checkout"
+
+      - alert: CheckoutDBPoolHigh
+        expr: avg(db_pool_connections_in_use{service="checkout"}) >= 12
+        for: 10s
+        labels:
+          severity: warning
+          service: checkout
+          env: lab
+          mode: LAB
+        annotations:
+          summary: "Checkout DB pool connections saturated"
