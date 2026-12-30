@@ -16,7 +16,7 @@ Last updated: `2026-12-30` (**Phase 6 Demo Release Complete — Frozen for Revie
 | **Phase 2** | Pure reasoning core | **PASS** | 29/29 unit & Hypothesis property tests; live Phase 2 drill (`5+UNKNOWN`, 5 echoes collapsed `25→25`, what-if replay `mutated=False`, idempotent test `cost=0.2`) |
 | **Phase 3** | Research & RL | **PASS** | Isolated `ml/` env, 5/5 ML tests, toy `3.0` vs `1.2`, held-out `n=600` (`two_step_risk_lookahead` `-3.45` default vs RL `-4.60`), mounted live at `/api/v1/evaluation/runs` |
 | **Phase 4** | Evidence Desk workbench UI | **PASS (Build/Unit/Deploy)** · *E2E/Screenshots `NOT RUN`* | All 5 views live on `http://127.0.0.1:8088`, `eslint`/`tsc`/`vitest (3/3)`/`vite build`/Docker proxy build passed |
-| **Phase 5** | Hardening & measurement | **PASS** *(full 60s soak & Playwright `NOT RUN`)* | Dedicated `echoproof_test` DB, `37/37` backend, `3/3` frontend, `5/5` ML, secret scan `0/131`, scorer `p95=6.298ms`, webhook `p95=19.71ms` (`0` dup jobs) |
+| **Phase 5** | Hardening & measurement | **PASS** *(Playwright `NOT RUN`)* | Dedicated `echoproof_test` DB, `37/37` backend, `3/3` frontend, `5/5` ML, secret scan `0/131`, scorer `p95=6.298ms`, **full 60s soak (`600/600` `202`, `9.92 rps`, `p95=17.70ms`, `p99=25.49ms`, `max=59.31ms`, `0` dup jobs)** |
 | **Phase 6** | Demo release | **PASS** | [runbook.md](runbook.md), [demo.md](demo.md), final [README.md](../README.md), frozen release checklist, clean secret/git check |
 
 ---
@@ -30,7 +30,8 @@ Last updated: `2026-12-30` (**Phase 6 Demo Release Complete — Frozen for Revie
 - [x] Real RL training, calibration & baseline comparisons executed with SHA-256 manifests and honest default (`two_step_risk_lookahead`)
 - [x] Evidence Desk UI live on `http://127.0.0.1:8088` consuming real APIs across all 5 views
 - [x] Operational runbook (`docs/runbook.md`) and 6-minute demo guide (`docs/demo.md`) verified
-- [ ] **Optional / `NOT RUN`**: Automated Playwright E2E + responsive screenshots (`1440×900`, `390px`), full `60s` sustained webhook soak, external Gemini live API call, opt-in RCAEval dataset download.
+- [ ] **Optional / `NOT RUN`**: Automated Playwright E2E + responsive screenshots (`1440×900`, `390px`), external Gemini live API call, opt-in RCAEval dataset download.
+- [x] **Full `60s` sustained webhook soak** (`600` HTTP deliveries @ `9.92 rps`, `600/600` `202`, `0` dup jobs, `p50=11.88ms`, `p95=17.70ms`, `p99=25.49ms`, `max=59.31ms`).
 
 ## Known Limitations & Release Notes (`v0.1.0-demo`)
 

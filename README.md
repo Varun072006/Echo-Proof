@@ -65,13 +65,12 @@ docker compose -f compose.yaml -f compose.lab.yaml --profile lab down
 | Held-out baselines (`n=600`, `sim-split-v1.json`) | `two_step_risk_lookahead` **`-3.45`** (default, `90.8%` cov, `92.5%` sel acc) vs `greedy_eig` `-4.35`, `rl_tabular_q` `-4.60`, `random` `-6.37`, `cheapest` `-7.84` | Synthetic `IncidentRCASimEnv` |
 | Held-out calibration (`n=600`, fitted on `n=400`) | `T=1.0065`, raw `ECE=0.0257`, cal `ECE=0.0384` | Synthetic simulator |
 | Pure scorer + lineage (`500` obs × `30` runs) | `p50=4.779 ms`, **`p95=6.298 ms`**, `10` parallel (`100` obs) wall `10.865 ms` | Python 3.12 laptop |
-| Webhook ingress ack (`10 alerts/s`, `10s` = `100` HTTP) | `100/100` `202`, `0` dup jobs, `p50=12.64 ms`, **`p95=19.71 ms`** | Live Caddy → FastAPI → Postgres 16 |
+| Webhook ingress ack (`10 alerts/s`, full `60.5s` soak = `600` HTTP) | `600/600` `202`, `9.92 rps`, `0` dup jobs, `p50=11.88 ms`, **`p95=17.70 ms`**, `p99=25.49 ms`, `max=59.31 ms` | Live Caddy → FastAPI → Postgres 16 |
 | Automated tests & secret scan | Backend **`37/37`** (`unit`+`integration`+`security`), Frontend **`3/3`**, ML **`5/5`**, secret scan **`0/131`** findings | Dedicated `echoproof_test` DB |
 
 ### Explicitly `NOT RUN` / Known Limitations
 - **External Gemini API & RCAEval download**: disabled/opt-in by default (`LLM_PROVIDER=disabled`, `LLM_ALLOW_EXTERNAL_EGRESS=false`). System runs cleanly in explicit `DEGRADED_TEMPLATE` / `UNCALIBRATED` mode.
 - **Playwright E2E / automated Chrome screenshots (`1440×900`, `390px`)**: Playwright/Chromium not installed and Chrome remote debugging disabled (`DevToolsActivePort` missing).
-- **Full `60s` sustained webhook soak**: measured `10s` (`100` deliveries @ `10 alerts/s`).
 - **`lab-controller` truth store**: currently isolated in-memory inside the `lab-controller` container (separate network, `LAB_CONTROLLER_TOKEN`); durable separate DB storage planned as P2 improvement.
 - **Single-replica login rate limiter & RLS**: in-process limiter; tenant isolation enforced via server-derived `workspace_id` + scoped queries + DB composite FKs (PostgreSQL RLS not claimed).
 
