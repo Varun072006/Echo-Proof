@@ -52,6 +52,9 @@ services:
       MONITORING_ALLOWED_HOSTS: ${MONITORING_ALLOWED_HOSTS:-prometheus,alertmanager,loki,jaeger,localhost,127.0.0.1}
       MONITORING_ALLOWED_PORTS: ${MONITORING_ALLOWED_PORTS:-80,443,9090,9093,3100,16686}
       MONITORING_REQUEST_TIMEOUT_SECONDS: ${MONITORING_REQUEST_TIMEOUT_SECONDS:-10}
+      ECHOPROOF_ARTIFACTS_DIR: /artifacts
+    volumes:
+      - ./artifacts:/artifacts:ro
     depends_on:
       postgres:
         condition: service_healthy

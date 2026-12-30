@@ -1194,6 +1194,29 @@
           }
         }
       }
+    },
+    "/api/v1/evaluation/runs": {
+      "get": {
+        "tags": [
+          "evaluation"
+        ],
+        "summary": "List Evaluation Runs",
+        "operationId": "list_evaluation_runs_api_v1_evaluation_runs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response List Evaluation Runs Api V1 Evaluation Runs Get"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {

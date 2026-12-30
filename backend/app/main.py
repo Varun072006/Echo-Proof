@@ -9,7 +9,16 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.errors import register_exception_handlers
-from app.api.routes import auth, health, incidents, integrations, reasoning, webhooks, workspaces
+from app.api.routes import (
+    auth,
+    evaluation,
+    health,
+    incidents,
+    integrations,
+    reasoning,
+    webhooks,
+    workspaces,
+)
 from app.config import Settings, get_settings
 from app.domain.contracts import ErrorEnvelope
 
@@ -61,6 +70,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(webhooks.router)
     app.include_router(incidents.router)
     app.include_router(reasoning.router)
+    app.include_router(evaluation.router)
 
     default_openapi = app.openapi
 
