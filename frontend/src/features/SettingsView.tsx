@@ -6,6 +6,7 @@ import {
   type AuthUserResponse,
   type IntegrationCreateResponse,
 } from '../api/client';
+import { formatHealthStatus, formatProvider } from '../utils/labels';
 
 interface SettingsViewProps {
   user: AuthUserResponse;
@@ -44,7 +45,7 @@ export function SettingsView({ user }: SettingsViewProps) {
       setBaseUrl('');
       await queryClient.invalidateQueries({ queryKey: ['integrations', user.workspace_id] });
     } catch (err) {
-      setFormError(err instanceof ApiClientError ? `${err.message} (${err.code})` : 'Failed to create integration.');
+      setFormError(err instanceof ApiClientError ? err.message : 'Failed to add data source.');
     } finally {
       setCreating(false);
     }
@@ -58,7 +59,7 @@ export function SettingsView({ user }: SettingsViewProps) {
       await api.verifyIntegration(id, user.csrf_token);
       await queryClient.invalidateQueries({ queryKey: ['integrations', user.workspace_id] });
     } catch (err) {
-      setFormError(err instanceof ApiClientError ? err.message : 'Verification failed.');
+      setFormError(err instanceof ApiClientError ? err.message : 'Connection check failed.');
     } finally {
       setVerifyingId(null);
     }
@@ -67,10 +68,12 @@ export function SettingsView({ user }: SettingsViewProps) {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <section className="lg:col-span-2 rounded-xl border border-[#E1DFDA] bg-white p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold">Workspace Integrations</h2>
-            <span className="text-xs font-mono-id text-[#5D6C73]">Secrets masked · SSRF allowlisted</span>
+        <section className="lg:col-span-2 rounded-2xl border border-[#E1DFDA] bg-white p-5 space-y-4">
+          <div>
+            <h1 className="text-lg font-semibold text-[#17232B]">Connected Data Sources</h1>
+            <p className="text-xs text-[#5D6C73]">
+              ECHO-PROOF only reads telemetry — it never restarts or modifies your services.
+            </p>
           </div>
 
           {integrationsQuery.isLoading && <p className="text-sm text-[#5D6C73]">Loading…</p>}
@@ -79,48 +82,55 @@ export function SettingsView({ user }: SettingsViewProps) {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-[#E1DFDA] text-[#5D6C73]">
-                    <th className="py-2 pr-3">Name</th>
-                    <th className="py-2 pr-3">Type</th>
-                    <th className="py-2 pr-3">Endpoint</th>
-                    <th className="py-2 pr-3">Status</th>
-                    <th className="py-2 text-right">Check</th>
+                    <th className="py-2 pr-3 font-medium">Name</th>
+                    <th className="py-2 pr-3 font-medium">Source Type</th>
+                    <th className="py-2 pr-3 font-medium">Status</th>
+                    <th className="py-2 text-right font-medium">Action</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {integrationsQuery.data.items.map((item) => (
-                    <tr key={item.id} className="border-b border-[#EFECE6] last:border-b-0">
-                      <td className="py-2.5 pr-3 font-medium text-[#17232B]">{item.name}</td>
-                      <td className="py-2.5 pr-3 font-mono-id">{item.integration_type}</td>
-                      <td className="py-2.5 pr-3 font-mono-id text-[#5D6C73]">{item.base_url ?? '—'}</td>
-                      <td className="py-2.5 pr-3 font-mono-id">
-                        <span className={item.health_status === 'HEALTHY' ? 'text-[#087E83]' : 'text-[#8A510E]'}>
-                          {item.health_status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 text-right">
-                        <button
-                          type="button"
-                          disabled={!isAdmin || verifyingId === item.id}
-                          onClick={() => handleVerify(item.id)}
-                          className="rounded border border-[#C9C6BE] px-2 py-1 hover:bg-[#F6F5F2] disabled:opacity-40"
-                        >
-                          {verifyingId === item.id ? 'Checking…' : 'Verify'}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {integrationsQuery.data.items.map((item) => {
+                    const hs = formatHealthStatus(item.health_status);
+                    return (
+                      <tr key={item.id} className="border-b border-[#EFECE6] last:border-b-0">
+                        <td className="py-3 pr-3 font-medium text-[#17232B]">{item.name}</td>
+                        <td className="py-3 pr-3 text-[#34434B]">
+                          {formatProvider(item.integration_type)}
+                        </td>
+                        <td className="py-3 pr-3">
+                          <span
+                            className={`inline-block rounded-full px-2.5 py-0.5 font-medium ${
+                              hs.ok ? 'bg-[#087E83]/12 text-[#065F63]' : 'bg-[#A86516]/12 text-[#8A510E]'
+                            }`}
+                          >
+                            {hs.label}
+                          </span>
+                        </td>
+                        <td className="py-3 text-right">
+                          <button
+                            type="button"
+                            disabled={!isAdmin || verifyingId === item.id}
+                            onClick={() => handleVerify(item.id)}
+                            className="rounded-lg border border-[#C9C6BE] px-2.5 py-1 hover:bg-[#F6F5F2] disabled:opacity-40"
+                          >
+                            {verifyingId === item.id ? 'Checking…' : 'Test connection'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </section>
 
-        <section className="rounded-xl border border-[#E1DFDA] bg-white p-5">
-          <h2 className="text-base font-semibold mb-1">Add Integration</h2>
+        <section className="rounded-2xl border border-[#E1DFDA] bg-white p-5">
+          <h2 className="text-base font-semibold mb-1">Add Data Source</h2>
           <p className="text-xs text-[#5D6C73] mb-4">
             {isAdmin
-              ? 'Outbound URLs are validated against server SSRF host/port allowlists.'
-              : 'Read-only access: only ADMIN members can mutate workspace integrations.'}
+              ? 'Only approved internal hosts and ports are allowed for security.'
+              : 'Read-only access: only workspace Admins can add or change connections.'}
           </p>
           {formError && (
             <div role="alert" className="mb-3 rounded-lg border border-[#B54C4C]/40 bg-[#B54C4C]/8 px-3 py-2 text-xs text-[#8B2F2F]">
@@ -129,10 +139,10 @@ export function SettingsView({ user }: SettingsViewProps) {
           )}
           {createdNotice && (
             <div className="mb-3 rounded-lg border border-[#087E83]/40 bg-[#087E83]/8 px-3 py-2 text-xs text-[#065F63] space-y-1">
-              <p className="font-medium">Created {createdNotice.name}.</p>
+              <p className="font-medium">Added {createdNotice.name}.</p>
               {createdNotice.webhook_bearer_token && (
                 <p className="font-mono-id break-all">
-                  One-time webhook token: {createdNotice.webhook_bearer_token}
+                  Save this token now (shown once): {createdNotice.webhook_bearer_token}
                 </p>
               )}
             </div>
@@ -144,7 +154,7 @@ export function SettingsView({ user }: SettingsViewProps) {
               disabled={!isAdmin || creating}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Integration name"
+              placeholder="e.g. Lab Metrics"
               className="w-full rounded-lg border border-[#C9C6BE] px-3 py-1.5 text-sm disabled:bg-[#F6F5F2]"
             />
             <select
@@ -153,11 +163,11 @@ export function SettingsView({ user }: SettingsViewProps) {
               onChange={(e) => setType(e.target.value as typeof type)}
               className="w-full rounded-lg border border-[#C9C6BE] px-3 py-1.5 text-sm bg-white disabled:bg-[#F6F5F2]"
             >
-              <option value="PROMETHEUS">PROMETHEUS</option>
-              <option value="ALERTMANAGER">ALERTMANAGER</option>
-              <option value="LOKI">LOKI</option>
-              <option value="JAEGER">JAEGER</option>
-              <option value="TOPOLOGY">TOPOLOGY</option>
+              <option value="PROMETHEUS">Metrics (Prometheus)</option>
+              <option value="ALERTMANAGER">Alerts (Alertmanager)</option>
+              <option value="LOKI">Logs (Loki)</option>
+              <option value="JAEGER">Traces (Jaeger)</option>
+              <option value="TOPOLOGY">Service Map</option>
             </select>
             <input
               type="url"
@@ -165,35 +175,40 @@ export function SettingsView({ user }: SettingsViewProps) {
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
               placeholder="http://prometheus:9090"
-              className="w-full rounded-lg border border-[#C9C6BE] px-3 py-1.5 text-sm font-mono-id disabled:bg-[#F6F5F2]"
+              className="w-full rounded-lg border border-[#C9C6BE] px-3 py-1.5 text-sm disabled:bg-[#F6F5F2]"
             />
             <button
               type="submit"
               disabled={!isAdmin || creating}
               className="w-full rounded-lg bg-[#087E83] px-3 py-2 text-sm font-medium text-white hover:bg-[#06696D] disabled:opacity-50"
             >
-              {creating ? 'Saving…' : 'Create integration'}
+              {creating ? 'Adding…' : 'Create integration'}
             </button>
           </form>
         </section>
       </div>
 
-      <section className="rounded-xl border border-[#E1DFDA] bg-white p-5 space-y-2 text-xs text-[#34434B]">
-        <h3 className="text-sm font-semibold text-[#17232B]">Isolated Lab Boundary</h3>
-        <p>
-          Fault injection and hidden ground-truth reveals run solely inside the isolated{' '}
-          <code className="font-mono-id">lab-controller</code> service (loopback{' '}
-          <code className="font-mono-id">127.0.0.1:18090</code>, protected by{' '}
-          <code className="font-mono-id">LAB_CONTROLLER_TOKEN</code>). Investigator views never receive
-          ground-truth labels.
-        </p>
-        <h3 className="text-sm font-semibold text-[#17232B] pt-2">Alertmanager Webhook Setup</h3>
-        <pre className="rounded-lg bg-[#F6F5F2] border border-[#EFECE6] p-3 overflow-x-auto font-mono-id">
+      <details className="rounded-2xl border border-[#E1DFDA] bg-white p-5 text-xs text-[#34434B]">
+        <summary className="text-sm font-semibold text-[#17232B] cursor-pointer">
+          Advanced: Webhook & Sandbox Security Details
+        </summary>
+        <div className="mt-3 space-y-2">
+          <p>
+            Synthetic test faults run inside an isolated lab controller (loopback{' '}
+            <code className="font-mono-id">127.0.0.1:18090</code>) with hidden ground truth so
+            investigators never see the answer in advance.
+          </p>
+          <p>
+            Workspace accounts are provisioned by administrators only (no public self-signup).
+            Stored secrets are encrypted at the application layer and never displayed after creation.
+          </p>
+          <pre className="rounded-lg bg-[#F6F5F2] border border-[#EFECE6] p-3 overflow-x-auto font-mono-id">
 {`POST /api/v1/webhooks/alertmanager/<integration_id>
 Authorization: Bearer <one-time epw_ token>
 Content-Type: application/json`}
-        </pre>
-      </section>
+          </pre>
+        </div>
+      </details>
     </div>
   );
 }

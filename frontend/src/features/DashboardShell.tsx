@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, type AuthUserResponse, type IncidentSummary } from '../api/client';
+import { formatRole } from '../utils/labels';
 import { AuditTimelineView } from './AuditTimelineView';
 import { EvaluationView } from './EvaluationView';
 import { OverviewView } from './OverviewView';
@@ -33,9 +34,9 @@ export function DashboardShell({ user, onLogout }: DashboardShellProps) {
 
   const navItems: Array<{ key: TabKey; label: string }> = [
     { key: 'overview', label: 'Overview' },
-    { key: 'workbench', label: 'Workbench' },
-    { key: 'audit', label: 'Audit' },
-    { key: 'evaluation', label: 'Evaluation' },
+    { key: 'workbench', label: 'Investigation' },
+    { key: 'audit', label: 'Activity Log' },
+    { key: 'evaluation', label: 'Benchmarks' },
     { key: 'settings', label: 'Settings' },
   ];
 
@@ -48,9 +49,9 @@ export function DashboardShell({ user, onLogout }: DashboardShellProps) {
               EP
             </span>
             <div>
-              <p className="text-sm font-semibold leading-tight">ECHO-PROOF Evidence Desk</p>
-              <p className="text-xs text-[#5D6C73] font-mono-id">
-                {user.workspace_name} · Role: {user.role}
+              <p className="text-sm font-semibold leading-tight">ECHO-PROOF</p>
+              <p className="text-xs text-[#5D6C73]">
+                {user.workspace_name} · <span className="font-medium text-[#17232B]">{formatRole(user.role)}</span>
               </p>
             </div>
           </div>
@@ -73,9 +74,7 @@ export function DashboardShell({ user, onLogout }: DashboardShellProps) {
           </nav>
 
           <div className="flex items-center gap-3">
-            <span className="hidden md:inline text-xs text-[#5D6C73] font-mono-id">
-              {user.email}
-            </span>
+            <span className="hidden md:inline text-xs text-[#5D6C73]">{user.email}</span>
             <button
               type="button"
               onClick={handleLogout}
@@ -106,16 +105,19 @@ export function DashboardShell({ user, onLogout }: DashboardShellProps) {
               onBack={() => setTab('overview')}
             />
           ) : (
-            <div className="rounded-xl border border-dashed border-[#E1DFDA] bg-white p-10 text-center text-sm text-[#5D6C73]">
-              Select an incident from{' '}
-              <button
-                type="button"
-                onClick={() => setTab('overview')}
-                className="text-[#087E83] underline"
-              >
-                Overview
-              </button>{' '}
-              to open its Investigation Workbench.
+            <div className="rounded-xl border border-dashed border-[#E1DFDA] bg-white p-10 text-center space-y-2">
+              <p className="text-sm font-medium text-[#17232B]">No incident selected yet</p>
+              <p className="text-xs text-[#5D6C73]">
+                Pick any incident from{' '}
+                <button
+                  type="button"
+                  onClick={() => setTab('overview')}
+                  className="text-[#087E83] underline font-medium"
+                >
+                  Overview
+                </button>{' '}
+                to see what happened, the evidence collected, and the recommended next step.
+              </p>
             </div>
           ))}
         {tab === 'audit' && <AuditTimelineView incident={selectedIncident} />}

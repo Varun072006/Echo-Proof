@@ -21,9 +21,9 @@ export function LoginView({ onSuccess }: LoginViewProps) {
       onSuccess(user);
     } catch (err) {
       if (err instanceof ApiClientError) {
-        setErrorMessage(`${err.message} (${err.code})`);
+        setErrorMessage(err.message);
       } else {
-        setErrorMessage('Unable to reach the authentication service.');
+        setErrorMessage('Unable to reach the server. Check that ECHO-PROOF is running.');
       }
     } finally {
       setSubmitting(false);
@@ -32,10 +32,10 @@ export function LoginView({ onSuccess }: LoginViewProps) {
 
   return (
     <main className="min-h-screen flex items-center justify-center px-4 py-10 bg-[#F6F5F2]">
-      <div className="w-full max-w-md bg-white border border-[#E1DFDA] rounded-xl p-8 shadow-sm">
-        <div className="flex items-center gap-3 mb-6">
+      <div className="w-full max-w-md bg-white border border-[#E1DFDA] rounded-2xl p-8 shadow-sm">
+        <div className="flex items-center gap-3 mb-5">
           <div
-            className="w-9 h-9 rounded-lg border border-[#087E83]/30 bg-[#087E83]/10 flex items-center justify-center shrink-0"
+            className="w-10 h-10 rounded-xl border border-[#087E83]/30 bg-[#087E83]/10 flex items-center justify-center shrink-0"
             aria-hidden="true"
           >
             <svg viewBox="0 0 24 24" className="w-5 h-5 text-[#087E83]" fill="none" stroke="currentColor" strokeWidth="2">
@@ -45,17 +45,15 @@ export function LoginView({ onSuccess }: LoginViewProps) {
           </div>
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-[#17232B]">
-              ECHO-PROOF DIAGNOSIS
+              ECHO-PROOF
             </h1>
-            <p className="text-xs text-[#5D6C73] font-mono-id">
-              Evidence Desk · Phase 0 Auth Shell
-            </p>
+            <p className="text-xs text-[#5D6C73]">Evidence-Backed Incident Diagnosis</p>
           </div>
         </div>
 
-        <p className="text-sm text-[#5D6C73] mb-6 leading-relaxed">
-          Sign in with your administrator-provisioned account. Sessions use HttpOnly cookies with
-          server-verified CSRF and workspace scoping.
+        <p className="text-sm text-[#34434B] mb-6 leading-relaxed">
+          Understand why a service failed using real metrics, logs, and traces — without getting
+          fooled by repeated alerts or guesswork.
         </p>
 
         {errorMessage && (
@@ -81,7 +79,7 @@ export function LoginView({ onSuccess }: LoginViewProps) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="w-full rounded-lg border border-[#C9C6BE] bg-white px-3 py-2 text-sm text-[#17232B] focus:border-[#087E83]"
-              placeholder="operator@echoproof.local"
+              placeholder="admin@echoproof.local"
             />
           </div>
 
@@ -110,10 +108,9 @@ export function LoginView({ onSuccess }: LoginViewProps) {
           </button>
         </form>
 
-        <div className="mt-6 pt-4 border-t border-[#E1DFDA] flex items-center justify-between text-xs text-[#5D6C73]">
-          <span className="font-mono-id">PID TG0921555</span>
-          <span>No bundled passwords</span>
-        </div>
+        <p className="mt-6 pt-4 border-t border-[#E1DFDA] text-xs text-[#5D6C73] text-center">
+          Accounts are created by your workspace administrator.
+        </p>
       </div>
     </main>
   );

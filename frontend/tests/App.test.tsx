@@ -34,10 +34,10 @@ describe('Evidence Desk Phase 0 Auth Shell', () => {
 
     renderApp();
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /ECHO-PROOF DIAGNOSIS/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: /^ECHO-PROOF$/i })).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: /Sign in/i })).toBeInTheDocument();
-    expect(screen.getByText(/No bundled passwords/i)).toBeInTheDocument();
+    expect(screen.getByText(/created by your workspace administrator/i)).toBeInTheDocument();
   });
 
   it('disables integration creation for VIEWER role', async () => {
@@ -66,7 +66,7 @@ describe('Evidence Desk Phase 0 Auth Shell', () => {
 
     renderApp();
     await waitFor(() => {
-      expect(screen.getByText(/Role: VIEWER/i)).toBeInTheDocument();
+      expect(screen.getByText(/Read-only Viewer/i)).toBeInTheDocument();
     });
     expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
@@ -108,9 +108,9 @@ describe('Evidence Desk Phase 0 Auth Shell', () => {
 
     renderApp();
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Evaluation' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Benchmarks' })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Evaluation' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Benchmarks' }));
     await waitFor(() => {
       expect(screen.getByText(/No computed evaluation artifact found/i)).toBeInTheDocument();
     });
