@@ -43,16 +43,22 @@ from app.domain.contracts import (
 )
 from app.domain.decision.gate import (
     BudgetState,
-    CandidateTestOption,
     evaluate_gate,
+)
+from app.domain.divergence.compound import (
+    assess_out_of_domain,
+    detect_soft_dependence_pairs,
+    propose_compatible_compound,
 )
 from app.domain.divergence.distinctness import select_diverse_hypotheses
 from app.domain.lineage.graph import build_lineage_groups
-from app.domain.planner.registry import ALLOWLISTED_TESTS, get_test_definition
+from app.domain.planner.expected_value import estimate_test_values
+from app.domain.planner.registry import get_test_definition
 from app.services.evidence_collector import append_run_event
 
-SCORER_VERSION = "lineage-logodds-v1.0"
-POLICY_VERSION = "deterministic-gate-v1.0"
+SCORER_VERSION = "lineage-logodds-v1.1"
+POLICY_VERSION = "eprr-gate-v1.1"
+DEFAULT_SOFT_RHO = 0.25
 
 
 def _load_derived_from_map(
@@ -155,32 +161,6 @@ def _budget_to_json(b: BudgetState) -> dict[str, object]:
     }
 
 
-def _candidate_test_options(
-    already_run_ids: set[str],
-    top_prob: float,
-    service: str,
-) -> list[CandidateTestOption]:
-    # Heuristic expected risk reduction until validated 2-step lookahead / RL is wired live.
-    opts: list[CandidateTestOption] = []
-    uncertainty_gap = max(0.0, 1.0 - top_prob)
-    for test_id, spec in sorted(ALLOWLISTED_TESTS.items()):
-        if test_id in already_run_ids:
-            continue
-        if service not in spec.applicable_components:
-            continue
-        est_rr = round(uncertainty_gap * 3.0, 4)
-        is_prep = test_id == "check_provenance_source"
-        opts.append(
-            CandidateTestOption(
-                test_id=test_id,
-                cost_units=spec.cost_units,
-                expected_risk_reduction=est_rr,
-                is_preparatory=is_prep,
-            )
-        )
-    return opts
-
-
 def _persist_test_observations(
     db: Session,
     *,
@@ -251,7 +231,7 @@ def run_reasoning_for_investigation(
     workspace_id: UUID,
     run_id: UUID,
     settings: Settings,
-    soft_rho: float = 0.0,
+    soft_rho: float | None = None,
     rescore_only: bool = False,
 ) -> dict[str, object]:
     """Execute bounded divergence -> lineage -> scoring -> gate pipeline and persist atomically."""
@@ -457,8 +437,14 @@ def run_reasoning_for_investigation(
             )
         db.flush()
 
-    # Build acyclic lineage DAG and exact-echo collapse groups
-    groups, edges = build_lineage_groups(ev_records, soft_rho=soft_rho)
+    # Build acyclic lineage DAG, detect soft-dependence pairs, and collapse exact echoes.
+    soft_pairs = detect_soft_dependence_pairs(ev_records)
+    effective_rho = DEFAULT_SOFT_RHO if soft_rho is None else soft_rho
+    groups, edges = build_lineage_groups(
+        ev_records,
+        soft_dependence_pairs=soft_pairs,
+        soft_rho=effective_rho,
+    )
     for edge in edges:
         exists_edge = db.execute(
             select(EvidenceEdgeORM.id).where(
@@ -491,7 +477,41 @@ def run_reasoning_for_investigation(
         ).all()
     }
     claim_batch = adapter.label_evidence_claims(hypotheses=all_active, evidence=ev_records)
-    for c in claim_batch.claims:
+    all_claims = list(claim_batch.claims)
+
+    # Explicit compound state synthesis (when two distinct substantive causes both have support).
+    if not should_rescore_existing:
+        updated_active, compound_hyp = propose_compatible_compound(
+            active_substantive=active_substantive,
+            claims=all_claims,
+            revision=rev_num,
+            max_substantive=budget.max_substantive_hypotheses,
+        )
+        if compound_hyp is not None:
+            active_substantive = updated_active
+            all_active = active_substantive + [unknown_hyp]
+            db.add(
+                Hypothesis(
+                    id=compound_hyp.id,
+                    workspace_id=workspace_id,
+                    revision_id=rev_row.id,
+                    causal_class=compound_hyp.causal_class.value,
+                    component=compound_hyp.component,
+                    mechanism=compound_hyp.mechanism,
+                    status=compound_hyp.status.value,
+                    is_unknown=False,
+                    distinctness_score=None,
+                    rejection_reason=None,
+                    record_json=compound_hyp.model_dump(mode="json"),
+                )
+            )
+            db.flush()
+            comp_claims = adapter.label_evidence_claims(
+                hypotheses=[compound_hyp], evidence=ev_records
+            )
+            all_claims.extend(comp_claims.claims)
+
+    for c in all_claims:
         if (c.hypothesis_id, c.evidence_id) in existing_claim_pairs:
             continue
         existing_claim_pairs.add((c.hypothesis_id, c.evidence_id))
@@ -518,18 +538,22 @@ def run_reasoning_for_investigation(
     belief = score_beliefs(
         priors=priors,
         groups=groups,
-        claims=claim_batch.claims,
+        claims=all_claims,
     )
 
     non_missing_groups = [
         g for g in groups if not any(e.id == g.canonical_id and e.is_missing for e in ev_records)
     ]
     coverage = min(1.0, len(non_missing_groups) / 5.0) if ev_records else 0.0
-    top_prob = max(belief.probabilities.values()) if belief.probabilities else 0.0
     ranked_top = max(belief.probabilities.items(), key=lambda kv: kv[1])[0]
     has_crit_contra = any(
         c.hypothesis_id == ranked_top and c.likelihood_label == "STRONG_CONTRADICT"
-        for c in claim_batch.claims
+        for c in all_claims
+    )
+    is_ood, ood_reason = assess_out_of_domain(
+        substantive_ids=[h.id for h in active_substantive],
+        claims=all_claims,
+        non_missing_group_count=len(non_missing_groups),
     )
 
     already_tests = set(
@@ -543,6 +567,14 @@ def run_reasoning_for_investigation(
         .scalars()
         .all()
     )
+    has_prov_uncertainty = any(g.exact_copy_count > 0 or g.soft_group_id for g in groups)
+    test_estimates = estimate_test_values(
+        hypotheses=all_active,
+        probabilities=belief.probabilities,
+        already_run_ids=already_tests,
+        service=service,
+        has_provenance_uncertainty=has_prov_uncertainty,
+    )
     gate = evaluate_gate(
         probabilities=belief.probabilities,
         unknown_id=unknown_hyp.id,
@@ -550,10 +582,10 @@ def run_reasoning_for_investigation(
         evidence_coverage=coverage,
         independent_evidence_count=len(non_missing_groups),
         has_critical_contradiction=has_crit_contra,
-        is_out_of_domain=False,
+        is_out_of_domain=is_ood,
         calibration_status=belief.calibration_status,
         budget=budget,
-        candidate_tests=_candidate_test_options(already_tests, top_prob, service),
+        candidate_tests=[est.option for est in test_estimates],
     )
 
     prob_map_str = {str(k): round(v, 8) for k, v in belief.probabilities.items()}
@@ -572,7 +604,8 @@ def run_reasoning_for_investigation(
                 "entropy": round(belief.entropy, 6),
                 "independent_groups": len(groups),
                 "exact_echoes_collapsed": sum(g.exact_copy_count for g in groups),
-                "soft_rho": soft_rho,
+                "soft_dependence_pairs": len(soft_pairs),
+                "soft_rho": effective_rho,
             },
             scorer_version=SCORER_VERSION,
             created_at=now,
@@ -580,7 +613,8 @@ def run_reasoning_for_investigation(
     )
 
     run.status = f"DECIDED_{gate.outcome.value}"
-    all_reason_codes = list(dict.fromkeys(list(gate.reason_codes) + budget_blockers))
+    extra_codes = [ood_reason] if ood_reason else []
+    all_reason_codes = list(dict.fromkeys(list(gate.reason_codes) + budget_blockers + extra_codes))
     append_run_event(
         db,
         run=run,
@@ -596,6 +630,17 @@ def run_reasoning_for_investigation(
             "generation_mode": generation_mode.value,
             "fallback_reason": fallback_reason,
             "rescore_only": should_rescore_existing,
+            "is_out_of_domain": is_ood,
+            "planner_mode": "expected_posterior_risk_v1",
+            "test_value_estimates": {
+                est.option.test_id: {
+                    "eprr": est.option.expected_risk_reduction,
+                    "eig_nats": est.expected_info_gain_nats,
+                    "net_value": est.net_value,
+                    "cost": est.option.cost_units,
+                }
+                for est in test_estimates
+            },
             "policy_version": POLICY_VERSION,
             "scorer_version": SCORER_VERSION,
             "revision": rev_num,

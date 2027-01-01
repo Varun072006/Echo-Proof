@@ -271,3 +271,25 @@ Following user approval ("Continue"), the following P0/P1 items from §13 were i
 - Compound hypothesis generation, `soft_rho` / OOD calibration on real telemetry (live mode remains honestly `DEGRADED_TEMPLATE` / `UNCALIBRATED`).
 - Interactive Chrome visual checks at `1440`/`1280`/`768`/`390px` (start Docker Desktop manually and open `http://127.0.0.1:8088`).
 - Rotate local `.env` / `lab/secrets/*` credentials if the previously zipped archive left your machine.
+
+---
+
+## 17. P1 Reasoning & Planner Addendum (Completed `2027-01-01`)
+
+| Item | Change | Status |
+|---|---|---|
+| **Test-specific EPRR planner** | Added pure-domain `backend/app/domain/planner/expected_value.py` (`TEST_SIGNAL_LIKELIHOODS`, exact 1-step Bayes risk reduction `EPRR` and `EIG` in nats using `C_wrong=10.0`, `C_abstain=3.5`), replacing the flat `(1 - top_p) * 3.0` heuristic. Logged on decision events as `planner_mode: "expected_posterior_risk_v1"`. | **RESOLVED** |
+| **Compatible compound states** | Added `propose_compatible_compound` in pure-domain `backend/app/domain/divergence/compound.py`: explicit mutually exclusive compound hypotheses created only when two distinct causal classes both have real support and zero `STRONG_CONTRADICT`; bounded within `max_substantive=5`. | **RESOLVED** |
+| **Soft dependence & OOD detection** | Added `detect_soft_dependence_pairs` (same `source_id` within `60s` across distinct signals, `DEFAULT_SOFT_RHO=0.25`) and `assess_out_of_domain` (`NO_SUBSTANTIVE_SUPPORT_DESPITE_EVIDENCE`), wired into `reasoning_pipeline.py` (`SCORER_VERSION=lineage-logodds-v1.1`, `POLICY_VERSION=eprr-gate-v1.1`). | **RESOLVED** |
+
+### Updated Verification Counts
+- **Backend `ruff check .`**: `All checks passed!`
+- **Backend `mypy app tests`**: `Success: no issues found in 62 source files`
+- **Backend full Postgres 16 suite (`echoproof_test`)**: **`45/45 passed`** (`13.56s`, including pure-domain boundary test + new `test_p1_planner_compound.py`)
+- **Docker Compose**: `api`, `worker`, `proxy` rebuilt cleanly.
+
+### Still Open (Requires External Data / Manual Action)
+- Real-telemetry calibration artifact (live mode stays honestly `DEGRADED_TEMPLATE` / `UNCALIBRATED` until real labeled incidents or opt-in external replay are calibrated).
+- Optional feature-flagged RL policy checkpoint integration (only if RL beats lookahead on frozen held-out test split).
+- Interactive Chrome visual checks (`1440`/`1280`/`768`/`390px`) after starting Docker Desktop manually.
+- Rotate local `.env` / `lab/secrets/*` credentials if the previously zipped archive left your machine.
