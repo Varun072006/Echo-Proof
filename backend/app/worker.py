@@ -21,8 +21,9 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db.base import get_session_factory
-from app.jobs.queue import claim_next_job, complete_job, fail_job
+from app.jobs.queue import claim_next_job, complete_job, enqueue_job, fail_job
 from app.services.evidence_collector import collect_evidence_for_incident
+from app.services.reasoning_pipeline import run_reasoning_for_investigation
 
 logging.basicConfig(
     level=logging.INFO,
@@ -79,6 +80,29 @@ def process_one_job(
                 settings=settings,
             )
             logger.info("Job %s evidence collection result: %s", job_id, result)
+            # Automatically and idempotently enqueue reasoning once durable evidence is committed.
+            if run_id is not None and result.get("status") == "ok":
+                total_ev = result.get("total_evidence", 0)
+                added = result.get("added", 0)
+                enqueue_job(
+                    db,
+                    workspace_id=workspace_id,
+                    job_type="REASON_INCIDENT",
+                    idempotency_key=f"reason:{run_id}:ev:{total_ev}:added:{added}",
+                    payload={"incident_id": str(incident_id), "run_id": str(run_id)},
+                )
+        elif job_type == "REASON_INCIDENT":
+            run_id_raw = payload.get("run_id")
+            if not run_id_raw:
+                raise ValueError("REASON_INCIDENT job missing run_id.")
+            run_id = UUID(str(run_id_raw))
+            reasoning_result = run_reasoning_for_investigation(
+                db,
+                workspace_id=workspace_id,
+                run_id=run_id,
+                settings=settings,
+            )
+            logger.info("Job %s reasoning result: %s", job_id, reasoning_result)
         else:
             raise ValueError(f"Unsupported job_type '{job_type}'.")
 

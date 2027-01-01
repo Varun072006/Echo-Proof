@@ -428,7 +428,7 @@ class GeminiAdapter:
             "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
         }
         with httpx.Client(timeout=20.0) as client:
-            resp = client.post(url, params={"key": key}, json=body)
+            resp = client.post(url, headers={"x-goog-api-key": key}, json=body)
             resp.raise_for_status()
             outer = resp.json()
         text_out = outer["candidates"][0]["content"]["parts"][0]["text"]
@@ -467,7 +467,10 @@ class GeminiAdapter:
             + '\nReturn JSON: {"hypotheses": [{"causal_class": '
             '"RESOURCE|NETWORK|CODE_CONFIG|DEPENDENCY|EXTERNAL", '
             '"component": "str", "mechanism": "str", "mechanism_atoms": ["str"], '
-            '"assumptions": ["str"], "required_evidence": ["str"]}]}'
+            '"assumptions": ["str"], "required_evidence": ["str"], '
+            '"predictions": [{"signal": "str", "scope": "str", "comparator": ">|<|==|>=|<=", '
+            '"direction": "up|down|flat|true|false", "window_seconds": 300}], '
+            '"falsifiers": ["str"]}]}'
         )
         try:
             data = self._call_json(prompt)
@@ -481,6 +484,36 @@ class GeminiAdapter:
                 cls_raw = str(item.get("causal_class", "UNKNOWN")).upper()
                 if cls_raw not in {c.value for c in CausalClass} or cls_raw == "UNKNOWN":
                     continue
+                parsed_preds: list[ObservablePrediction] = []
+                raw_preds = item.get("predictions")
+                if isinstance(raw_preds, list):
+                    for p_item in raw_preds[:6]:
+                        if not isinstance(p_item, dict):
+                            continue
+                        try:
+                            win_val = int(p_item.get("window_seconds", 300))
+                            win_clamped = max(1, min(win_val, 3600))
+                            parsed_preds.append(
+                                ObservablePrediction(
+                                    signal=redact_text(str(p_item.get("signal", "")), 64),
+                                    scope=redact_text(str(p_item.get("scope", service)), 64),
+                                    comparator=str(p_item.get("comparator", ">"))[:8],
+                                    direction=str(p_item.get("direction", "up"))[:16],
+                                    window_seconds=win_clamped,
+                                )
+                            )
+                        except (TypeError, ValueError) as pred_exc:
+                            logger.debug(
+                                "Skipping malformed LLM prediction: %s",
+                                type(pred_exc).__name__,
+                            )
+                            continue
+                raw_falsifiers = item.get("falsifiers")
+                parsed_falsifiers = (
+                    tuple(redact_text(str(x), 120) for x in raw_falsifiers[:6])
+                    if isinstance(raw_falsifiers, list)
+                    else ()
+                )
                 proposals.append(
                     HypothesisRecord(
                         id=uuid4(),
@@ -495,6 +528,8 @@ class GeminiAdapter:
                         required_evidence=tuple(
                             str(x)[:64] for x in item.get("required_evidence", [])[:8]
                         ),
+                        predictions=tuple(parsed_preds),
+                        falsifiers=parsed_falsifiers,
                     )
                 )
             if not proposals:
@@ -508,7 +543,11 @@ class GeminiAdapter:
                 generation_mode=GenerationMode.LLM,
             )
         except Exception as exc:
-            logger.warning("Gemini hypothesis call failed; falling back to DEGRADED: %s", exc)
+            # Log exception type only to avoid leaking provider URLs or credentials.
+            logger.warning(
+                "Gemini hypothesis call failed; falling back to DEGRADED: %s",
+                type(exc).__name__,
+            )
             batch = self._fallback.generate_hypotheses(
                 incident_title=incident_title,
                 service=service,

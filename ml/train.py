@@ -145,9 +145,10 @@ def _eval_policy_on_seeds(
 def main() -> None:
     # Frozen disjoint split manifests (base episode seeds split before any augmentation).
     cal_seeds = list(range(50_000, 50_400))
+    val_seeds = list(range(70_000, 70_400))
     test_seeds = list(range(90_000, 90_600))
     manifest: dict[str, Any] = {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "dataset_id": "echoproof-sim-v1",
         "source": "IncidentRCASimEnv synthetic simulator (NOT hardware telemetry)",
         "license": "internal-synthetic",
@@ -155,6 +156,8 @@ def main() -> None:
         "train_seeds": list(SEEDS),
         "calibration_seed_range": [cal_seeds[0], cal_seeds[-1]],
         "calibration_count": len(cal_seeds),
+        "validation_seed_range": [val_seeds[0], val_seeds[-1]],
+        "validation_count": len(val_seeds),
         "test_seed_range": [test_seeds[0], test_seeds[-1]],
         "test_count": len(test_seeds),
         "created_at": datetime.now(UTC).isoformat(),
@@ -168,29 +171,32 @@ def main() -> None:
     # 1. Toy preparatory-context validation
     toy_res = _eval_toy()
 
-    # 2. Multi-seed RL training
+    # 2. Multi-seed RL training — select best seed strictly on VALIDATION split (never test_seeds!)
     env = IncidentRCASimEnv(max_steps=4, max_cost=6.0, unknown_prob=0.12)
     seed_results: list[dict[str, Any]] = []
     best_learner: TabularQLearner | None = None
+    best_seed: int | None = None
     best_util = -1e9
     for seed in SEEDS:
         learner = TabularQLearner(n_actions=8, alpha=0.18, gamma=1.0, seed=seed)
         learner.train_rca(env, episodes=12000)
-        res = _eval_policy_on_seeds("rl_tabular_q", test_seeds, learner=learner)
+        val_res = _eval_policy_on_seeds("rl_tabular_q", val_seeds, learner=learner)
         seed_results.append(
             {
                 "seed": seed,
+                "split": "validation",
                 "states_learned": len(learner.q_table),
-                "mean_utility": res["utility"]["mean"],
-                "mean_cost": res["mean_cost"],
-                "mean_tests": res["mean_tests"],
-                "selective_accuracy": res["selective_accuracy"],
-                "selective_coverage": res["selective_coverage"],
+                "mean_utility": val_res["utility"]["mean"],
+                "mean_cost": val_res["mean_cost"],
+                "mean_tests": val_res["mean_tests"],
+                "selective_accuracy": val_res["selective_accuracy"],
+                "selective_coverage": val_res["selective_coverage"],
             }
         )
-        if res["utility"]["mean"] > best_util:
-            best_util = res["utility"]["mean"]
+        if val_res["utility"]["mean"] > best_util:
+            best_util = val_res["utility"]["mean"]
             best_learner = learner
+            best_seed = seed
 
     assert best_learner is not None
     policy_sha = best_learner.save(POLICY_PATH)
@@ -237,27 +243,35 @@ def main() -> None:
         "rl_tabular_q" if rl_util > la_util else "two_step_risk_lookahead"
     )
 
+    cal_summary = cal_artifact["test_metrics"]
+    cal_improved_ece = (
+        cal_summary["calibrated"]["ece_equal_count_10"]
+        < cal_summary["raw"]["ece_equal_count_10"]
+    )
     report = {
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "execution_mode": "SYNTHETIC_SIMULATOR",
         "manifest_sha256": manifest_hash,
         "policy_sha256": policy_sha,
+        "selected_rl_seed_on_validation": best_seed,
         "calibration_sha256": cal_sha,
+        "calibration_improved_ece": cal_improved_ece,
         "recommended_default_planner": recommended_default,
         "honest_conclusion": (
-            "RL outperformed 2-step risk lookahead on held-out utility."
+            "RL outperformed 2-step risk lookahead on frozen held-out test utility."
             if recommended_default == "rl_tabular_q"
             else (
                 "2-step risk lookahead matched or outperformed tabular Q-learning on "
-                "held-out utility; defaulting to two_step_risk_lookahead with RL retained "
-                "as an evaluated experimental mode."
+                "frozen held-out test utility (seed selected on separate validation split); "
+                "defaulting to two_step_risk_lookahead with RL retained as an evaluated "
+                "experimental mode."
             )
         ),
         "toy_validation": toy_res,
         "b3_echo_ablation": echo_drift_ablation(),
         "rl_seed_runs": seed_results,
         "baselines_held_out": baselines_clean,
-        "calibration": cal_artifact["test_metrics"],
+        "calibration": cal_summary,
         "generated_at": datetime.now(UTC).isoformat(),
     }
     REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")

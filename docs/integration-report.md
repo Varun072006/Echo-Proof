@@ -240,3 +240,34 @@ git status
 # Restore specific file from backup if needed:
 # Copy-Item "$backup\frontend\src\features\WorkbenchView.tsx" "frontend\src\features\WorkbenchView.tsx" -Force
 ```
+
+---
+
+## 16. P0 & P1 Remediation Addendum (Completed `2027-01-01`)
+
+Following user approval ("Continue"), the following P0/P1 items from §13 were implemented and verified without modifying `.env` or weakening any reasoning/security invariant:
+
+| Item | Change | Status |
+|---|---|---|
+| **Auto-enqueue reasoning** | `backend/app/worker.py` & `evidence_collector.py`: `COLLECT_INCIDENT_EVIDENCE` transactionally enqueues an idempotent `REASON_INCIDENT` job; worker runs `run_reasoning_for_investigation`. | **RESOLVED** |
+| **Closed-loop tests & statuses** | `backend/app/services/reasoning_pipeline.py`: persists redacted `Evidence` rows from test observations, deduplicates by `canonical_hash`, auto-rescores (`rescore_only=True`), and emits honest `UNAVAILABLE` / `NO_DATA` / `FAILED` / `COMPLETED` statuses. | **RESOLVED** |
+| **Server-side test eligibility** | `execute_allowlisted_test` enforces `service in spec.applicable_components` and blocks already-executed `test_id` even with a fresh idempotency key; `GET /tests/recommendations` filters server-side. | **RESOLVED** |
+| **Full atomic budget enforcement** | `run_reasoning_for_investigation` enforces `max_wall_clock_seconds` (`WALL_CLOCK_BUDGET_EXHAUSTED` → `ABSTAIN`), `max_proposals`, `max_regenerations`, and `max_llm_calls`; re-scoring new evidence preserves the hypothesis set without burning regeneration budget. | **RESOLVED** |
+| **Provenance round-trip** | `_load_derived_from_map` round-trips persisted `DERIVED_FROM` / `EXACT_COPY` edges back into `build_lineage_groups` on subsequent revisions and what-if replays. | **RESOLVED** |
+| **Gemini header & schema hardening** | `backend/app/adapters/llm.py`: API key moved to `x-goog-api-key` header (zero URL query key), parses/validates `predictions` + `falsifiers`, logs exception type only (zero credential leaks). | **RESOLVED** |
+| **ML validation/test split leakage** | `ml/train.py`: added disjoint `validation_seeds` (`70_000..70_399`, `n=400`) to pick RL seed (`1337`); frozen `test_seeds` (`90_000..90_599`, `n=600`) evaluated once (`two_step_risk_lookahead` `-3.45` > `greedy_eig` `-4.3473` > `rl_tabular_q` `-4.5967`); added explicit `calibration_improved_ece: false` flag (`raw 0.0257` vs `cal 0.0384`). | **RESOLVED** |
+| **UI test notice** | `frontend/src/features/WorkbenchView.tsx`: reports `evidence_added` and auto-rescore status on completed tests while keeping error alerts for `UNAVAILABLE`/`NO_DATA`/`FAILED`. | **RESOLVED** |
+
+### Updated Verification Counts
+- **Backend `ruff check .`**: `All checks passed!`
+- **Backend `mypy app tests`**: `Success: no issues found in 59 source files`
+- **Backend full Postgres 16 suite (`echoproof_test`)**: **`42/42 passed`** (`19.67s`, including new `test_p0_remediation.py` and `test_p0_closed_loop.py`)
+- **Frontend (`npm`)**: `typecheck`, `lint`, `vitest` **`5/5`**, `vite build` (`dist/` in `1.11s`) **PASSED**
+- **ML (`ml/`)**: `pytest` **`5/5`**, leak-free `train.py` (`schema_version: 1.1.0`) **PASSED**
+- **Docker Compose**: `api`, `worker`, and `proxy` images rebuilt cleanly.
+
+### Remaining Open Items
+- Replace flat heuristic test risk-reduction formula with test-specific expected posterior risk reduction / validated 2-step lookahead (and optional feature-flagged RL checkpoint).
+- Compound hypothesis generation, `soft_rho` / OOD calibration on real telemetry (live mode remains honestly `DEGRADED_TEMPLATE` / `UNCALIBRATED`).
+- Interactive Chrome visual checks at `1440`/`1280`/`768`/`390px` (start Docker Desktop manually and open `http://127.0.0.1:8088`).
+- Rotate local `.env` / `lab/secrets/*` credentials if the previously zipped archive left your machine.

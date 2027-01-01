@@ -25,7 +25,9 @@ from app.db.models import (
     EvidenceEdge,
     Hypothesis,
     HypothesisRevision,
+    Incident,
     InvestigationRun,
+    TestRun,
 )
 from app.domain.contracts import Role
 from app.domain.planner.registry import ALLOWLISTED_TESTS
@@ -282,9 +284,32 @@ def get_test_recommendations(
     db: Session = Depends(get_db),  # noqa: B008
 ) -> dict[str, object]:
     run = _get_scoped_run(db, ctx.workspace_id, run_id)
+    incident = db.execute(
+        select(Incident).where(
+            Incident.id == run.incident_id,
+            Incident.workspace_id == ctx.workspace_id,
+        )
+    ).scalar_one_or_none()
+    service = incident.primary_service if incident and incident.primary_service else "gateway"
+    already_run = set(
+        db.execute(
+            select(TestRun.test_id).where(
+                TestRun.workspace_id == ctx.workspace_id,
+                TestRun.run_id == run_id,
+                TestRun.status.in_(["COMPLETED", "NO_DATA", "RESERVED"]),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    eligible = [
+        spec.model_dump(mode="json")
+        for spec in ALLOWLISTED_TESTS.values()
+        if service in spec.applicable_components and spec.test_id not in already_run
+    ]
     return {
         "budget": run.budget_state,
-        "tests": [spec.model_dump(mode="json") for spec in ALLOWLISTED_TESTS.values()],
+        "tests": eligible,
     }
 
 

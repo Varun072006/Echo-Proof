@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.1.0",
   "dataset_id": "echoproof-sim-v1",
   "source": "IncidentRCASimEnv synthetic simulator (NOT hardware telemetry)",
   "license": "internal-synthetic",
@@ -14,11 +14,16 @@
     50399
   ],
   "calibration_count": 400,
+  "validation_seed_range": [
+    70000,
+    70399
+  ],
+  "validation_count": 400,
   "test_seed_range": [
     90000,
     90599
   ],
   "test_count": 600,
-  "created_at": "2026-12-30T11:39:41.317612+00:00",
-  "manifest_sha256": "9b1a728751a8ce9278bc78028e5695d814b89a3f36605523c346f441e5834869"
+  "created_at": "2027-01-01T16:55:53.764969+00:00",
+  "manifest_sha256": "a58a492a54ea1ecca4913eb12e7c61369307f4a8918a2f279bc06b6892bb564c"
 }

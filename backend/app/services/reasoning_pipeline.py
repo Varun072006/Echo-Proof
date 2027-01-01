@@ -10,7 +10,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.llm import get_llm_adapter
-from app.adapters.monitoring import JaegerAdapter, LokiAdapter, PrometheusAdapter
+from app.adapters.monitoring import (
+    CollectedObservation,
+    JaegerAdapter,
+    LokiAdapter,
+    PrometheusAdapter,
+)
 from app.adapters.ssrf import SafeHTTPClient
 from app.config import Settings
 from app.db.models import (
@@ -31,6 +36,7 @@ from app.domain.contracts import (
     EvidenceClaim,
     EvidencePolarity,
     EvidenceRecord,
+    GenerationMode,
     HypothesisRecord,
     HypothesisStatus,
     IntegrationType,
@@ -49,7 +55,35 @@ SCORER_VERSION = "lineage-logodds-v1.0"
 POLICY_VERSION = "deterministic-gate-v1.0"
 
 
-def _orm_to_evidence_record(row: Evidence) -> EvidenceRecord:
+def _load_derived_from_map(
+    db: Session,
+    workspace_id: UUID,
+    evidence_ids: list[UUID],
+) -> dict[UUID, tuple[UUID, ...]]:
+    """Round-trip persisted DERIVED_FROM / EXACT_COPY edges back into domain records."""
+    if not evidence_ids:
+        return {}
+    rows = (
+        db.execute(
+            select(EvidenceEdgeORM).where(
+                EvidenceEdgeORM.workspace_id == workspace_id,
+                EvidenceEdgeORM.target_evidence_id.in_(evidence_ids),
+                EvidenceEdgeORM.edge_type.in_(["DERIVED_FROM", "EXACT_COPY"]),
+            )
+        )
+        .scalars()
+        .all()
+    )
+    grouped: dict[UUID, list[UUID]] = {}
+    for edge in rows:
+        grouped.setdefault(edge.target_evidence_id, []).append(edge.source_evidence_id)
+    return {k: tuple(sorted(set(v), key=str)) for k, v in grouped.items()}
+
+
+def _orm_to_evidence_record(
+    row: Evidence,
+    derived_from_ids: tuple[UUID, ...] = (),
+) -> EvidenceRecord:
     return EvidenceRecord(
         id=row.id,
         workspace_id=row.workspace_id,
@@ -76,7 +110,7 @@ def _orm_to_evidence_record(row: Evidence) -> EvidenceRecord:
         unit=row.unit,
         redacted_snippet=row.redacted_snippet,
         query_ref=row.query_ref,
-        derived_from_ids=(),
+        derived_from_ids=derived_from_ids,
         reliability=row.reliability,
         provenance_confidence=row.provenance_confidence,
         provenance_reason=row.provenance_reason,
@@ -124,12 +158,15 @@ def _budget_to_json(b: BudgetState) -> dict[str, object]:
 def _candidate_test_options(
     already_run_ids: set[str],
     top_prob: float,
+    service: str,
 ) -> list[CandidateTestOption]:
-    # Heuristic expected risk reduction until Phase 3 RL / 2-step lookahead replaces it.
+    # Heuristic expected risk reduction until validated 2-step lookahead / RL is wired live.
     opts: list[CandidateTestOption] = []
     uncertainty_gap = max(0.0, 1.0 - top_prob)
     for test_id, spec in sorted(ALLOWLISTED_TESTS.items()):
         if test_id in already_run_ids:
+            continue
+        if service not in spec.applicable_components:
             continue
         est_rr = round(uncertainty_gap * 3.0, 4)
         is_prep = test_id == "check_provenance_source"
@@ -144,6 +181,70 @@ def _candidate_test_options(
     return opts
 
 
+def _persist_test_observations(
+    db: Session,
+    *,
+    workspace_id: UUID,
+    incident_id: UUID,
+    integration_id: UUID,
+    test_id: str,
+    observations: list[CollectedObservation],
+) -> tuple[int, int]:
+    """Persist read-only test observations as redacted Evidence rows with canonical dedup."""
+    if not observations:
+        return 0, 0
+    now = datetime.now(UTC)
+    existing_hashes = set(
+        db.execute(
+            select(Evidence.canonical_hash).where(
+                Evidence.workspace_id == workspace_id,
+                Evidence.incident_id == incident_id,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    added = 0
+    skipped = 0
+    for obs in observations:
+        chash = obs.canonical_hash
+        if chash in existing_hashes:
+            skipped += 1
+            continue
+        existing_hashes.add(chash)
+        db.add(
+            Evidence(
+                workspace_id=workspace_id,
+                incident_id=incident_id,
+                integration_id=integration_id,
+                provider=obs.provider,
+                source_id=obs.source_id,
+                origin_observation_id=None,
+                canonical_hash=chash,
+                signal_type=obs.signal_type,
+                service_id=obs.service_id,
+                trace_id=obs.trace_id,
+                span_id=obs.span_id,
+                measurement_value=obs.measurement_value,
+                unit=obs.unit,
+                redacted_snippet=obs.redacted_snippet,
+                query_ref=obs.query_ref,
+                reliability=obs.reliability,
+                provenance_confidence=obs.provenance_confidence,
+                provenance_reason=f"Allowlisted test '{test_id}': {obs.provenance_reason}",
+                is_missing=obs.is_missing,
+                is_stale=obs.is_stale,
+                observed_at=obs.observed_at,
+                ingested_at=now,
+                window_start=obs.window_start,
+                window_end=obs.window_end,
+            )
+        )
+        added += 1
+    db.flush()
+    return added, skipped
+
+
 def run_reasoning_for_investigation(
     db: Session,
     *,
@@ -151,6 +252,7 @@ def run_reasoning_for_investigation(
     run_id: UUID,
     settings: Settings,
     soft_rho: float = 0.0,
+    rescore_only: bool = False,
 ) -> dict[str, object]:
     """Execute bounded divergence -> lineage -> scoring -> gate pipeline and persist atomically."""
     run = db.execute(
@@ -166,6 +268,18 @@ def run_reasoning_for_investigation(
             Incident.id == run.incident_id, Incident.workspace_id == workspace_id
         )
     ).scalar_one()
+    service = incident.primary_service or "gateway"
+    budget = _budget_from_json(run.budget_state)
+    now = datetime.now(UTC)
+    started_at = (
+        run.started_at.astimezone(UTC)
+        if run.started_at.tzinfo
+        else run.started_at.replace(tzinfo=UTC)
+    )
+    elapsed_seconds = (now - started_at).total_seconds()
+    budget_blockers: list[str] = []
+    if elapsed_seconds > budget.max_wall_clock_seconds:
+        budget_blockers.append("WALL_CLOCK_BUDGET_EXHAUSTED")
 
     ev_rows = (
         db.execute(
@@ -176,64 +290,172 @@ def run_reasoning_for_investigation(
         .scalars()
         .all()
     )
-    ev_records = [_orm_to_evidence_record(r) for r in ev_rows]
+    derived_map = _load_derived_from_map(db, workspace_id, [r.id for r in ev_rows])
+    ev_records = [
+        _orm_to_evidence_record(r, derived_from_ids=derived_map.get(r.id, ()))
+        for r in ev_rows
+    ]
 
-    adapter = get_llm_adapter(settings)
-    proposal_batch = adapter.generate_hypotheses(
-        incident_title=incident.title,
-        service=incident.primary_service or "gateway",
-        evidence=ev_records,
-        revision=run.revision,
-    )
-    run.generation_mode = proposal_batch.generation_mode.value
-
-    divergence = select_diverse_hypotheses(
-        proposal_batch.proposals,
-        unknown_hypothesis=proposal_batch.unknown,
-    )
-    all_active = list(divergence.active) + [divergence.unknown]
-
-    # Persist new hypothesis revision
-    rev_num = run.revision
-    existing_rev = db.execute(
-        select(HypothesisRevision).where(
-            HypothesisRevision.workspace_id == workspace_id,
-            HypothesisRevision.run_id == run.id,
-            HypothesisRevision.revision == rev_num,
-        )
+    latest_rev = db.execute(
+        select(HypothesisRevision)
+        .where(HypothesisRevision.workspace_id == workspace_id, HypothesisRevision.run_id == run.id)
+        .order_by(HypothesisRevision.revision.desc())
+        .limit(1)
     ).scalar_one_or_none()
-    if existing_rev is not None:
-        rev_num += 1
-        run.revision = rev_num
 
-    rev_row = HypothesisRevision(
-        id=uuid4(),
-        workspace_id=workspace_id,
-        run_id=run.id,
-        revision=rev_num,
-        reason=f"phase2_reasoning:{proposal_batch.generation_mode.value}",
-        created_at=datetime.now(UTC),
-    )
-    db.add(rev_row)
-    db.flush()
+    # Decide whether to generate new proposals or re-score existing active hypotheses.
+    adapter = get_llm_adapter(settings)
+    should_rescore_existing = rescore_only and latest_rev is not None
+    if not should_rescore_existing and latest_rev is not None:
+        if budget.regenerations_used >= budget.max_regenerations:
+            should_rescore_existing = True
+            budget_blockers.append("REGENERATION_BUDGET_EXHAUSTED")
+        elif budget.proposals_used >= budget.max_proposals:
+            should_rescore_existing = True
+            budget_blockers.append("PROPOSAL_BUDGET_EXHAUSTED")
+        elif budget.llm_calls_used >= budget.max_llm_calls:
+            should_rescore_existing = True
+            budget_blockers.append("LLM_CALL_BUDGET_EXHAUSTED")
 
-    for hyp in list(divergence.active) + list(divergence.rejected) + [divergence.unknown]:
-        db.add(
-            Hypothesis(
-                id=hyp.id,
-                workspace_id=workspace_id,
-                revision_id=rev_row.id,
-                causal_class=hyp.causal_class.value,
-                component=hyp.component,
-                mechanism=hyp.mechanism,
-                status=hyp.status.value,
-                is_unknown=hyp.is_unknown,
-                distinctness_score=hyp.distinctness_score,
-                rejection_reason=hyp.rejection_reason,
-                record_json=hyp.model_dump(mode="json"),
-            )
+    if budget_blockers and "WALL_CLOCK_BUDGET_EXHAUSTED" in budget_blockers:
+        run.status = "DECIDED_ABSTAIN"
+        append_run_event(
+            db,
+            run=run,
+            outcome="ABSTAIN",
+            payload={
+                "reason_codes": budget_blockers,
+                "selected_hypothesis_ids": [],
+                "recommended_test_id": None,
+                "top_probability": 0.0,
+                "margin": 0.0,
+                "generation_mode": run.generation_mode,
+                "policy_version": POLICY_VERSION,
+                "scorer_version": SCORER_VERSION,
+                "revision": run.revision,
+            },
         )
-    db.flush()
+        db.flush()
+        return {
+            "run_id": str(run.id),
+            "revision": run.revision,
+            "outcome": "ABSTAIN",
+            "reason_codes": budget_blockers,
+            "recommended_test_id": None,
+            "generation_mode": run.generation_mode,
+        }
+
+    fallback_reason: str | None = None
+    if should_rescore_existing and latest_rev is not None:
+        rev_row = latest_rev
+        rev_num = latest_rev.revision
+        hyp_rows = (
+            db.execute(
+                select(Hypothesis).where(
+                    Hypothesis.workspace_id == workspace_id,
+                    Hypothesis.revision_id == latest_rev.id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        all_records = [HypothesisRecord.model_validate(h.record_json) for h in hyp_rows]
+        active_substantive = [
+            h for h in all_records if not h.is_unknown and h.status != HypothesisStatus.REJECTED
+        ]
+        unknown_hyp = next(h for h in all_records if h.is_unknown)
+        rejected_hyps = [h for h in all_records if h.status == HypothesisStatus.REJECTED]
+        all_active = active_substantive + [unknown_hyp]
+        generation_mode = GenerationMode(
+            run.generation_mode
+            if run.generation_mode in {m.value for m in GenerationMode}
+            else GenerationMode.DEGRADED_TEMPLATE.value
+        )
+    else:
+        rev_num = run.revision if latest_rev is None else latest_rev.revision + 1
+        run.revision = rev_num
+        proposal_batch = adapter.generate_hypotheses(
+            incident_title=incident.title,
+            service=service,
+            evidence=ev_records,
+            revision=rev_num,
+        )
+        generation_mode = proposal_batch.generation_mode
+        fallback_reason = proposal_batch.fallback_reason
+        run.generation_mode = generation_mode.value
+
+        # Atomically account proposal, regeneration, and LLM call budgets.
+        remaining_proposals = max(0, budget.max_proposals - budget.proposals_used)
+        bounded_proposals = list(proposal_batch.proposals[:remaining_proposals])
+        if not bounded_proposals:
+            bounded_proposals = list(proposal_batch.proposals[:budget.max_proposals])
+        new_proposals_used = min(
+            budget.max_proposals, budget.proposals_used + len(bounded_proposals)
+        )
+        new_regen_used = (
+            budget.regenerations_used
+            if latest_rev is None
+            else min(budget.max_regenerations, budget.regenerations_used + 1)
+        )
+        new_llm_used = (
+            min(budget.max_llm_calls, budget.llm_calls_used + 1)
+            if generation_mode == GenerationMode.LLM
+            else budget.llm_calls_used
+        )
+        budget = BudgetState(
+            max_substantive_hypotheses=budget.max_substantive_hypotheses,
+            max_proposals=budget.max_proposals,
+            max_regenerations=budget.max_regenerations,
+            max_tests=budget.max_tests,
+            max_llm_calls=budget.max_llm_calls,
+            max_step_seconds=budget.max_step_seconds,
+            max_wall_clock_seconds=budget.max_wall_clock_seconds,
+            max_cost_units=budget.max_cost_units,
+            proposals_used=new_proposals_used,
+            regenerations_used=new_regen_used,
+            tests_used=budget.tests_used,
+            llm_calls_used=new_llm_used,
+            cost_used=budget.cost_used,
+        )
+        run.budget_state = _budget_to_json(budget)
+
+        divergence = select_diverse_hypotheses(
+            bounded_proposals,
+            unknown_hypothesis=proposal_batch.unknown,
+        )
+        active_substantive = list(divergence.active)
+        rejected_hyps = list(divergence.rejected)
+        unknown_hyp = divergence.unknown
+        all_active = active_substantive + [unknown_hyp]
+
+        rev_row = HypothesisRevision(
+            id=uuid4(),
+            workspace_id=workspace_id,
+            run_id=run.id,
+            revision=rev_num,
+            reason=f"phase2_reasoning:{generation_mode.value}",
+            created_at=now,
+        )
+        db.add(rev_row)
+        db.flush()
+
+        for hyp in active_substantive + rejected_hyps + [unknown_hyp]:
+            db.add(
+                Hypothesis(
+                    id=hyp.id,
+                    workspace_id=workspace_id,
+                    revision_id=rev_row.id,
+                    causal_class=hyp.causal_class.value,
+                    component=hyp.component,
+                    mechanism=hyp.mechanism,
+                    status=hyp.status.value,
+                    is_unknown=hyp.is_unknown,
+                    distinctness_score=hyp.distinctness_score,
+                    rejection_reason=hyp.rejection_reason,
+                    record_json=hyp.model_dump(mode="json"),
+                )
+            )
+        db.flush()
 
     # Build acyclic lineage DAG and exact-echo collapse groups
     groups, edges = build_lineage_groups(ev_records, soft_rho=soft_rho)
@@ -258,9 +480,21 @@ def run_reasoning_for_investigation(
             )
     db.flush()
 
-    # Label evidence claims citing ONLY real persisted evidence IDs
+    # Label evidence claims citing ONLY real persisted evidence IDs (deduplicated per H+E).
+    existing_claim_pairs: set[tuple[UUID, UUID | None]] = {
+        (row[0], row[1])
+        for row in db.execute(
+            select(EvidenceClaimORM.hypothesis_id, EvidenceClaimORM.evidence_id).where(
+                EvidenceClaimORM.workspace_id == workspace_id,
+                EvidenceClaimORM.hypothesis_id.in_([h.id for h in all_active]),
+            )
+        ).all()
+    }
     claim_batch = adapter.label_evidence_claims(hypotheses=all_active, evidence=ev_records)
     for c in claim_batch.claims:
+        if (c.hypothesis_id, c.evidence_id) in existing_claim_pairs:
+            continue
+        existing_claim_pairs.add((c.hypothesis_id, c.evidence_id))
         db.add(
             EvidenceClaimORM(
                 id=c.id,
@@ -276,10 +510,10 @@ def run_reasoning_for_investigation(
         )
     db.flush()
 
-    # Deterministic belief scoring (explicitly UNCALIBRATED until Phase 3 artifact exists)
+    # Deterministic belief scoring (explicitly UNCALIBRATED until validated calibration exists)
     priors = build_default_priors(
-        [h.id for h in divergence.active],
-        divergence.unknown.id,
+        [h.id for h in active_substantive],
+        unknown_hyp.id,
     )
     belief = score_beliefs(
         priors=priors,
@@ -303,23 +537,23 @@ def run_reasoning_for_investigation(
             select(TestRun.test_id).where(
                 TestRun.workspace_id == workspace_id,
                 TestRun.run_id == run.id,
+                TestRun.status.in_(["COMPLETED", "RESERVED", "NO_DATA"]),
             )
         )
         .scalars()
         .all()
     )
-    budget = _budget_from_json(run.budget_state)
     gate = evaluate_gate(
         probabilities=belief.probabilities,
-        unknown_id=divergence.unknown.id,
-        compound_ids={h.id for h in divergence.active if len(h.compound_of_ids) >= 2},
+        unknown_id=unknown_hyp.id,
+        compound_ids={h.id for h in active_substantive if len(h.compound_of_ids) >= 2},
         evidence_coverage=coverage,
         independent_evidence_count=len(non_missing_groups),
         has_critical_contradiction=has_crit_contra,
         is_out_of_domain=False,
         calibration_status=belief.calibration_status,
         budget=budget,
-        candidate_tests=_candidate_test_options(already_tests, top_prob),
+        candidate_tests=_candidate_test_options(already_tests, top_prob, service),
     )
 
     prob_map_str = {str(k): round(v, 8) for k, v in belief.probabilities.items()}
@@ -341,25 +575,27 @@ def run_reasoning_for_investigation(
                 "soft_rho": soft_rho,
             },
             scorer_version=SCORER_VERSION,
-            created_at=datetime.now(UTC),
+            created_at=now,
         )
     )
 
     run.status = f"DECIDED_{gate.outcome.value}"
+    all_reason_codes = list(dict.fromkeys(list(gate.reason_codes) + budget_blockers))
     append_run_event(
         db,
         run=run,
         outcome=gate.outcome.value,
         payload={
-            "reason_codes": list(gate.reason_codes),
+            "reason_codes": all_reason_codes,
             "selected_hypothesis_ids": [str(u) for u in gate.selected_ids],
             "recommended_test_id": gate.recommended_test_id,
             "top_probability": round(gate.top_probability, 6),
             "margin": round(gate.margin, 6),
             "evidence_coverage": round(coverage, 4),
             "calibration_status": belief.calibration_status.value,
-            "generation_mode": proposal_batch.generation_mode.value,
-            "fallback_reason": proposal_batch.fallback_reason,
+            "generation_mode": generation_mode.value,
+            "fallback_reason": fallback_reason,
+            "rescore_only": should_rescore_existing,
             "policy_version": POLICY_VERSION,
             "scorer_version": SCORER_VERSION,
             "revision": rev_num,
@@ -370,14 +606,15 @@ def run_reasoning_for_investigation(
         "run_id": str(run.id),
         "revision": rev_num,
         "outcome": gate.outcome.value,
-        "reason_codes": list(gate.reason_codes),
+        "reason_codes": all_reason_codes,
         "recommended_test_id": gate.recommended_test_id,
         "top_probability": round(gate.top_probability, 6),
         "margin": round(gate.margin, 6),
         "calibration_status": belief.calibration_status.value,
-        "generation_mode": proposal_batch.generation_mode.value,
+        "generation_mode": generation_mode.value,
+        "rescore_only": should_rescore_existing,
         "active_hypotheses": len(all_active),
-        "rejected_hypotheses": len(divergence.rejected),
+        "rejected_hypotheses": len(rejected_hyps),
         "lineage_groups": len(groups),
     }
 
@@ -435,7 +672,12 @@ def replay_what_if(
         .scalars()
         .all()
     )
-    kept_ev = [_orm_to_evidence_record(r) for r in ev_rows if r.id not in exclude_evidence_ids]
+    derived_map = _load_derived_from_map(db, workspace_id, [r.id for r in ev_rows])
+    kept_ev = [
+        _orm_to_evidence_record(r, derived_from_ids=derived_map.get(r.id, ()))
+        for r in ev_rows
+        if r.id not in exclude_evidence_ids
+    ]
     groups, _ = build_lineage_groups(kept_ev, soft_rho=soft_rho)
 
     claim_rows = (
@@ -488,8 +730,14 @@ def execute_allowlisted_test(
     requested_by_user_id: UUID,
     settings: Settings,
 ) -> dict[str, object]:
-    """Atomically reserve test budget, enforce idempotency, and run allowlisted read-only query."""
+    """Atomically reserve test budget, enforce eligibility/idempotency, run read-only test,
+    persist redacted observations with provenance, and re-score beliefs."""
     spec = get_test_definition(test_id)
+    if service not in spec.applicable_components:
+        raise ValueError(
+            f"Test '{test_id}' is not applicable to component '{service}'."
+        )
+
     run = db.execute(
         select(InvestigationRun)
         .where(InvestigationRun.id == run_id, InvestigationRun.workspace_id == workspace_id)
@@ -512,8 +760,20 @@ def execute_allowlisted_test(
             "status": existing.status,
             "cost_units": existing.cost_units,
             "idempotent_replay": True,
+            "rescored": False,
             "result": existing.result_json,
         }
+
+    already_completed = db.execute(
+        select(TestRun.id).where(
+            TestRun.workspace_id == workspace_id,
+            TestRun.run_id == run_id,
+            TestRun.test_id == test_id,
+            TestRun.status.in_(["COMPLETED", "NO_DATA"]),
+        )
+    ).scalar_one_or_none()
+    if already_completed is not None:
+        raise ValueError(f"Test '{test_id}' has already been executed for this investigation run.")
 
     budget = _budget_from_json(run.budget_state)
     updated_budget = budget.reserve_test(spec.cost_units)
@@ -557,6 +817,8 @@ def execute_allowlisted_test(
         resolve_dns=True,
     )
     result_summary: dict[str, object] = {"status": "no_matching_integration"}
+    evidence_added = 0
+    evidence_skipped = 0
     try:
         if spec.action_type == "prometheus_template":
             prom_int = next(
@@ -572,12 +834,26 @@ def execute_allowlisted_test(
                     template_id=str(spec.arg_schema["template_id"]),
                     service=service,
                 )
+                evidence_added, evidence_skipped = _persist_test_observations(
+                    db,
+                    workspace_id=workspace_id,
+                    incident_id=run.incident_id,
+                    integration_id=prom_int.id,
+                    test_id=test_id,
+                    observations=[obs],
+                )
+                tr.status = "NO_DATA" if obs.is_missing else "COMPLETED"
                 result_summary = {
                     "signal": obs.signal_type,
                     "value": obs.measurement_value,
                     "unit": obs.unit,
                     "is_missing": obs.is_missing,
+                    "evidence_added": evidence_added,
+                    "duplicates_skipped": evidence_skipped,
                 }
+            else:
+                tr.status = "UNAVAILABLE"
+                result_summary = {"status": "no_matching_integration", "required": "PROMETHEUS"}
         elif spec.action_type == "loki_recent_logs":
             loki_int = next(
                 (
@@ -591,7 +867,23 @@ def execute_allowlisted_test(
                 logs = LokiAdapter(loki_int.base_url, client).fetch_recent_error_logs(
                     service=service, limit=5
                 )
-                result_summary = {"log_count": len(logs)}
+                evidence_added, evidence_skipped = _persist_test_observations(
+                    db,
+                    workspace_id=workspace_id,
+                    incident_id=run.incident_id,
+                    integration_id=loki_int.id,
+                    test_id=test_id,
+                    observations=logs,
+                )
+                tr.status = "COMPLETED" if logs else "NO_DATA"
+                result_summary = {
+                    "log_count": len(logs),
+                    "evidence_added": evidence_added,
+                    "duplicates_skipped": evidence_skipped,
+                }
+            else:
+                tr.status = "UNAVAILABLE"
+                result_summary = {"status": "no_matching_integration", "required": "LOKI"}
         elif spec.action_type == "jaeger_recent_traces":
             jg_int = next(
                 (
@@ -605,7 +897,23 @@ def execute_allowlisted_test(
                 traces = JaegerAdapter(jg_int.base_url, client).fetch_recent_traces(
                     service=service, limit=5
                 )
-                result_summary = {"trace_count": len(traces)}
+                evidence_added, evidence_skipped = _persist_test_observations(
+                    db,
+                    workspace_id=workspace_id,
+                    incident_id=run.incident_id,
+                    integration_id=jg_int.id,
+                    test_id=test_id,
+                    observations=traces,
+                )
+                tr.status = "COMPLETED" if traces else "NO_DATA"
+                result_summary = {
+                    "trace_count": len(traces),
+                    "evidence_added": evidence_added,
+                    "duplicates_skipped": evidence_skipped,
+                }
+            else:
+                tr.status = "UNAVAILABLE"
+                result_summary = {"status": "no_matching_integration", "required": "JAEGER"}
         elif spec.action_type == "lineage_audit":
             ev_count = len(
                 db.execute(
@@ -617,8 +925,15 @@ def execute_allowlisted_test(
                 .scalars()
                 .all()
             )
-            result_summary = {"evidence_rows_audited": ev_count, "service": service}
-        tr.status = "COMPLETED"
+            tr.status = "COMPLETED"
+            result_summary = {
+                "evidence_rows_audited": ev_count,
+                "service": service,
+                "evidence_added": 0,
+            }
+        else:
+            tr.status = "UNAVAILABLE"
+            result_summary = {"status": "unsupported_action_type"}
     except Exception as exc:
         tr.status = "FAILED"
         result_summary = {"error": f"{type(exc).__name__}: {str(exc)[:180]}"}
@@ -632,13 +947,24 @@ def execute_allowlisted_test(
             event_type="TEST_EXECUTED",
             resource_type="test_run",
             resource_id=str(tr.id),
-            details_json={"test_id": test_id, "cost_units": spec.cost_units, "status": tr.status},
+            details_json={
+                "test_id": test_id,
+                "cost_units": spec.cost_units,
+                "status": tr.status,
+                "evidence_added": evidence_added,
+            },
         )
     )
+    event_outcome = {
+        "COMPLETED": "TEST_COMPLETED",
+        "NO_DATA": "TEST_NO_DATA",
+        "UNAVAILABLE": "TEST_UNAVAILABLE",
+        "FAILED": "TEST_FAILED",
+    }.get(tr.status, "TEST_FAILED")
     append_run_event(
         db,
         run=run,
-        outcome="TEST_COMPLETED",
+        outcome=event_outcome,
         payload={
             "test_id": test_id,
             "service": service,
@@ -647,6 +973,18 @@ def execute_allowlisted_test(
             "result": result_summary,
         },
     )
+
+    rescored = False
+    if evidence_added > 0 and tr.status in {"COMPLETED", "NO_DATA"}:
+        run_reasoning_for_investigation(
+            db,
+            workspace_id=workspace_id,
+            run_id=run_id,
+            settings=settings,
+            rescore_only=True,
+        )
+        rescored = True
+
     db.commit()
     return {
         "test_run_id": str(tr.id),
@@ -657,6 +995,8 @@ def execute_allowlisted_test(
             updated_budget.max_cost_units - updated_budget.cost_used, 4
         ),
         "tests_used": updated_budget.tests_used,
+        "evidence_added": evidence_added,
+        "rescored": rescored,
         "idempotent_replay": False,
         "result": result_summary,
     }

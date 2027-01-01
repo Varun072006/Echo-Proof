@@ -119,18 +119,28 @@ export function WorkbenchView({ user, incident, onBack, expert }: WorkbenchViewP
         user.csrf_token,
         idem,
       );
-      const result = response.result as { status?: string; is_missing?: boolean } | undefined;
+      const result = response.result as
+        | { status?: string; is_missing?: boolean; evidence_added?: number }
+        | undefined;
+      const rescored = Boolean((response as { rescored?: boolean }).rescored);
+      const evAdded = Number((response as { evidence_added?: number }).evidence_added ?? result?.evidence_added ?? 0);
       if (
-        response.status !== 'COMPLETED' ||
+        response.status === 'UNAVAILABLE' ||
+        response.status === 'FAILED' ||
+        response.status === 'NO_DATA' ||
         result?.status === 'no_matching_integration' ||
         result?.is_missing
       ) {
         setActionError(
           'The check did not return usable evidence. Review the activity log and connected data sources.',
         );
+      } else if (rescored) {
+        setActionMsg(
+          `Finished "${info.title}": added ${evAdded} new observation(s) and updated scores automatically.`,
+        );
       } else {
         setActionMsg(
-          `Check recorded: "${info.title}". The current backend records results in the activity log; they are not automatically scored as new evidence.`,
+          `Check completed: "${info.title}". No new observations were added (already recorded or audit-only check).`,
         );
       }
       await refreshAll();

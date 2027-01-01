@@ -218,7 +218,7 @@ def collect_evidence_for_incident(
                     "provider_errors": errors,
                     "note": (
                         "Evidence ingested from configured monitoring adapters. "
-                        "Belief scoring and hypothesis generation execute in Phase 2."
+                        "Reasoning job automatically enqueued."
                     ),
                 },
             )
@@ -228,5 +228,6 @@ def collect_evidence_for_incident(
         "service": service,
         "added": added,
         "skipped_duplicates": skipped_dupes,
+        "total_evidence": len(existing_hashes),
         "provider_errors": errors,
     }
