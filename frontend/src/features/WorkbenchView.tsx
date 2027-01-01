@@ -23,9 +23,10 @@ interface WorkbenchViewProps {
   user: AuthUserResponse;
   incident: IncidentSummary;
   onBack: () => void;
+  expert: boolean;
 }
 
-export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
+export function WorkbenchView({ user, incident, onBack, expert }: WorkbenchViewProps) {
   const queryClient = useQueryClient();
   const runId = incident.latest_run_id!;
   const canMutate = user.role === 'ADMIN' || user.role === 'ANALYST';
@@ -52,6 +53,13 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
   const latestBelief = belQ.data && belQ.data.length > 0 ? belQ.data[belQ.data.length - 1] : null;
   const probsMap = latestBelief?.data.probabilities ?? {};
   const allEvidence = evQ.data ?? [];
+  const candidates = [...(hypsQ.data?.items ?? [])].sort(
+    (a, b) => (probsMap[b.id] ?? -1) - (probsMap[a.id] ?? -1),
+  );
+  const activeCandidates = candidates.filter((h) => h.status !== 'REJECTED');
+  const leading = activeCandidates[0];
+  const queryFailed = [hypsQ, evQ, linQ, belQ, decQ, testsQ].some((q) => q.isError);
+  const queryLoading = [hypsQ, evQ, linQ, belQ, decQ, testsQ].some((q) => q.isLoading);
   const filteredEv =
     evFilter === 'all' ? allEvidence : allEvidence.filter((e) => e.provider === evFilter);
 
@@ -59,7 +67,9 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
   const verdict = formatDecisionHeadline(decision?.outcome);
   const statusInfo = formatIncidentStatus(incident.status);
   const budget = decision?.budget ?? testsQ.data?.budget ?? {};
-  const allTests = testsQ.data?.tests ?? [];
+  const allTests = (testsQ.data?.tests ?? []).filter((t) =>
+    t.applicable_components.includes(incident.primary_service ?? 'gateway'),
+  );
   const recTestId = decision?.payload?.recommended_test_id ?? null;
   const recommendedTest = allTests.find((t) => t.test_id === recTestId) ?? null;
   const otherTests = allTests.filter((t) => t.test_id !== recTestId);
@@ -102,8 +112,27 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
     setActionMsg(null);
     try {
       const idem = `ui-${testId}-${Date.now()}`;
-      await api.executeTest(runId, testId, incident.primary_service ?? 'gateway', user.csrf_token, idem);
-      setActionMsg(`Finished check: "${info.title}".`);
+      const response = await api.executeTest(
+        runId,
+        testId,
+        incident.primary_service ?? 'gateway',
+        user.csrf_token,
+        idem,
+      );
+      const result = response.result as { status?: string; is_missing?: boolean } | undefined;
+      if (
+        response.status !== 'COMPLETED' ||
+        result?.status === 'no_matching_integration' ||
+        result?.is_missing
+      ) {
+        setActionError(
+          'The check did not return usable evidence. Review the activity log and connected data sources.',
+        );
+      } else {
+        setActionMsg(
+          `Check recorded: "${info.title}". The current backend records results in the activity log; they are not automatically scored as new evidence.`,
+        );
+      }
       await refreshAll();
     } catch (err) {
       setActionError(err instanceof ApiClientError ? err.message : 'Check failed to run.');
@@ -133,37 +162,38 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
   }
 
   const toneStyles: Record<string, string> = {
-    teal: 'border-[#087E83]/40 bg-[#F2FAFA]',
+    teal: 'border-[#17685b]/35 bg-[#f2f8f5]',
     violet: 'border-[#6955A4]/35 bg-[#F6F4FB]',
     amber: 'border-[#A86516]/35 bg-[#FFFBF4]',
     red: 'border-[#B54C4C]/40 bg-[#FDF5F5]',
   };
   const badgeStyles: Record<string, string> = {
-    teal: 'bg-[#087E83] text-white',
+    teal: 'bg-[#17685b] text-white',
     violet: 'bg-[#6955A4] text-white',
     amber: 'bg-[#A86516] text-white',
     red: 'bg-[#B54C4C] text-white',
   };
 
   return (
-    <div className="space-y-5">
-      {/* Clean Header */}
+    <div className="space-y-5" aria-busy={queryLoading || busy}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <button
             type="button"
             onClick={onBack}
-            className="text-xs text-[#087E83] hover:underline mb-1 inline-block font-medium"
+            className="text-xs text-[#17685b] hover:underline mb-1 inline-block font-medium"
           >
             ← Back to Overview
           </button>
-          <h1 className="text-xl font-semibold text-[#17232B]">{incident.title}</h1>
-          <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-[#5D6C73]">
-            <span>Service: <strong className="text-[#17232B]">{incident.primary_service ?? 'unknown'}</strong></span>
+          <h1 className="text-xl font-semibold text-[#19362d]">{incident.title}</h1>
+          <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs text-[#5d7166]">
+            <span>
+              Service: <strong className="text-[#17232B]">{incident.primary_service ?? 'unknown'}</strong>
+            </span>
             <span>·</span>
             <span>{statusInfo.label}</span>
             {decision?.payload?.generation_mode === 'DEGRADED_TEMPLATE' && (
-              <span className="rounded-full bg-[#E1DFDA]/70 px-2 py-0.5 text-[11px] font-medium text-[#34434B]">
+              <span className="rounded-full bg-[#e6ebe4] px-2 py-0.5 text-[11px] font-medium text-[#34434B]">
                 Offline Mode (No external AI)
               </span>
             )}
@@ -175,34 +205,46 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <div className="text-right text-xs text-[#5D6C73]">
-            <div>Checks used: <strong className="text-[#17232B]">{String(budget.tests_used ?? 0)} / {String(budget.max_tests ?? 6)}</strong></div>
-            <div>Budget used: <strong className="text-[#17232B]">{String(budget.cost_used ?? 0)} / {String(budget.max_cost_units ?? 10)}</strong></div>
+          <div className="text-right text-xs text-[#5d7166]">
+            <div>
+              Checks used:{' '}
+              <strong className="text-[#19362d]">
+                {String(budget.tests_used ?? 0)} / {String(budget.max_tests ?? 6)}
+              </strong>
+            </div>
+            <div>
+              Budget used:{' '}
+              <strong className="text-[#19362d]">
+                {String(budget.cost_used ?? 0)} / {String(budget.max_cost_units ?? 10)}
+              </strong>
+            </div>
           </div>
           <button
             type="button"
             disabled={!canMutate || busy}
             onClick={handleReason}
-            className="rounded-lg bg-[#087E83] px-4 py-2 text-xs font-medium text-white hover:bg-[#06696D] disabled:opacity-50"
+            className="rounded-lg bg-[#17685b] px-4 py-2 text-xs font-medium text-white hover:bg-[#125449] disabled:opacity-50"
           >
             {busy ? 'Analyzing…' : 'Analyze Incident'}
           </button>
         </div>
       </div>
 
-      {/* Plain-English Verdict Banner */}
       <section className={`rounded-2xl border p-5 ${toneStyles[verdict.tone]}`}>
         <div className="flex flex-wrap items-center gap-2.5 mb-1.5">
           <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${badgeStyles[verdict.tone]}`}>
             {verdict.badge}
           </span>
           {decision?.payload?.top_probability !== undefined && (
-            <span className="text-xs text-[#5D6C73]">
-              Leading score: <strong className="text-[#17232B]">{(decision.payload.top_probability * 100).toFixed(0)}%</strong>
+            <span className="text-xs text-[#5d7166]">
+              Leading score:{' '}
+              <strong className="text-[#19362d]">
+                {(decision.payload.top_probability * 100).toFixed(0)}%
+              </strong>
             </span>
           )}
         </div>
-        <p className="text-base font-semibold text-[#17232B]">{verdict.headline}</p>
+        <p className="text-base font-semibold text-[#19362d]">{verdict.headline}</p>
         <p className="text-sm text-[#34434B] mt-0.5">{verdict.summary}</p>
 
         {(decision?.payload?.reason_codes ?? []).length > 0 && (
@@ -215,32 +257,81 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
       </section>
 
       {actionMsg && (
-        <div className="rounded-lg border border-[#087E83]/40 bg-[#087E83]/8 px-3 py-2 text-xs text-[#065F63]">
+        <div className="rounded-lg border border-[#17685b]/35 bg-[#f2f8f5] px-3 py-2 text-xs text-[#173a31]">
           {actionMsg}
         </div>
       )}
       {actionError && (
-        <div role="alert" className="rounded-lg border border-[#B54C4C]/40 bg-[#B54C4C]/8 px-3 py-2 text-xs text-[#8B2F2F]">
+        <div
+          role="alert"
+          className="rounded-lg border border-[#B54C4C]/40 bg-[#B54C4C]/8 px-3 py-2 text-xs text-[#8B2F2F]"
+        >
           {actionError}
         </div>
       )}
 
-      {/* 3 clean columns */}
+      {queryFailed && (
+        <div role="alert" className="rounded-xl border border-[#B54C4C]/40 bg-white p-4 text-sm">
+          <strong>Some investigation data could not be loaded.</strong> Incomplete data is not proof
+          of absence.{' '}
+          <button type="button" className="underline text-[#17685b]" onClick={refreshAll}>
+            Retry
+          </button>
+        </div>
+      )}
+      {queryLoading && (
+        <p role="status" className="text-sm text-[#5d7166]">
+          Loading investigation evidence…
+        </p>
+      )}
+      {!expert && (
+        <section aria-label="Investigation at a glance" className="desk-guided-grid">
+          <div className="desk-guided-card">
+            <small>What might be happening?</small>
+            <strong>{leading ? formatCausalClass(leading.causal_class) : 'Not analyzed yet'}</strong>
+            <p>{leading?.mechanism ?? 'Analyze the incident to compare possible causes.'}</p>
+          </div>
+          <div className="desk-guided-card">
+            <small>How independent is the evidence?</small>
+            <strong>
+              {latestBelief ? `${latestBelief.data.independent_groups} groups` : 'Not scored yet'}
+            </strong>
+            <p>
+              {latestBelief
+                ? `${latestBelief.data.exact_echoes_collapsed} repeated copies collapsed. Independence is assessed by the scoring model.`
+                : 'Collect evidence and compare its origins.'}
+            </p>
+          </div>
+          <div className="desk-guided-card">
+            <small>What should I do next?</small>
+            <strong>
+              {recommendedTest ? formatTestInfo(recommendedTest.test_id).title : verdict.badge}
+            </strong>
+            <p>
+              {recommendedTest
+                ? formatTestInfo(recommendedTest.test_id).description
+                : verdict.summary}
+            </p>
+          </div>
+        </section>
+      )}
+
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Column 1: Possible Causes */}
-        <section className="xl:col-span-4 rounded-2xl border border-[#E1DFDA] bg-white p-4 space-y-3">
+        <section className="xl:col-span-4 rounded-2xl border border-[#dce2da] bg-white p-4 space-y-3">
           <div>
-            <h2 className="text-sm font-semibold text-[#17232B]">Possible Causes</h2>
-            <p className="text-xs text-[#5D6C73]">Ranked by supporting vs contradicting proof.</p>
+            <h2 className="text-sm font-semibold text-[#19362d]">Possible Causes</h2>
+            <p className="text-xs text-[#5d7166]">
+              Ranked by the current model score, not a verified diagnosis.
+            </p>
           </div>
 
           {(hypsQ.data?.items ?? []).length === 0 ? (
-            <p className="text-xs text-[#5D6C73] py-6 text-center border border-dashed border-[#E1DFDA] rounded-xl">
+            <p className="text-xs text-[#5d7166] py-6 text-center border border-dashed border-[#d9e1d8] rounded-xl">
               Click <strong>Analyze Incident</strong> above to generate and compare causes.
             </p>
           ) : (
             <div className="space-y-2.5">
-              {(hypsQ.data?.items ?? []).map((h) => {
+              {(expert ? candidates : activeCandidates).map((h) => {
                 const p = probsMap[h.id] ?? 0;
                 const replayP = replayResult?.probabilities[h.id];
                 const pct = Math.round(p * 1000) / 10;
@@ -251,36 +342,108 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
                       h.is_unknown
                         ? 'border-[#A86516]/35 bg-[#FFFBF4]'
                         : h.status === 'REJECTED'
-                          ? 'border-[#E1DFDA] bg-[#F6F5F2] opacity-70'
-                          : 'border-[#E1DFDA] bg-white'
+                          ? 'border-[#dce2da] bg-[#f4f5f1] opacity-70'
+                          : 'border-[#dce2da] bg-white'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs mb-1">
-                      <span className="font-semibold text-[#17232B]">
+                      <span className="font-semibold text-[#19362d]">
                         {formatCausalClass(h.causal_class)}
                         {!h.is_unknown && (
-                          <span className="font-normal text-[#5D6C73]"> · {h.component}</span>
+                          <span className="font-normal text-[#5d7166]"> · {h.component}</span>
                         )}
                       </span>
-                      <span className="font-mono-id font-semibold text-[#087E83]">
-                        {pct.toFixed(1)}%
+                      <span className="font-mono-id font-semibold text-[#17685b]">
+                        {h.status === 'REJECTED'
+                          ? 'Rejected'
+                          : probsMap[h.id] === undefined
+                            ? '—'
+                            : `${pct.toFixed(1)}%`}
                       </span>
                     </div>
                     <p className="text-xs text-[#34434B] mb-2">{h.mechanism}</p>
-                    <div className="h-1.5 w-full rounded-full bg-[#EFECE6] overflow-hidden mb-2">
+                    <div className="h-1.5 w-full rounded-full bg-[#eef1ec] overflow-hidden mb-2">
                       <div
                         className="h-full rounded-full transition-all"
                         style={{
                           width: `${Math.min(100, pct)}%`,
-                          backgroundColor: h.is_unknown ? '#A86516' : '#087E83',
+                          backgroundColor: h.is_unknown ? '#A86516' : '#17685b',
                         }}
                       />
                     </div>
-                    <div className="flex flex-wrap gap-3 text-[11px] text-[#5D6C73]">
-                      <span className="text-[#087E83] font-medium">{h.claim_counts.support} supporting</span>
-                      <span className="text-[#B54C4C] font-medium">{h.claim_counts.contradict} against</span>
-                      {h.claim_counts.missing > 0 && <span>{h.claim_counts.missing} missing</span>}
+                    <div className="flex flex-wrap gap-3 text-[11px] text-[#5d7166]">
+                      <span className="text-[#17685b] font-medium">
+                        {h.claim_counts.support} supporting
+                      </span>
+                      <span className="text-[#B54C4C] font-medium">
+                        {h.claim_counts.contradict} against
+                      </span>
+                      {h.claim_counts.missing > 0 && (
+                        <span>{h.claim_counts.missing} missing</span>
+                      )}
                     </div>
+                    {h.record && (
+                      <details className="mt-2 text-xs text-[#34434B]" open={expert || undefined}>
+                        <summary className="font-medium text-[#17685b]">
+                          Assumptions &amp; expected observations
+                        </summary>
+                        {h.record.assumptions?.length ? (
+                          <div className="mt-2">
+                            <strong>Assumptions</strong>
+                            <ul className="list-disc pl-4">
+                              {h.record.assumptions.map((x, i) => (
+                                <li key={i}>{x}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        {h.record.predictions?.length ? (
+                          <div className="mt-2">
+                            <strong>Predictions</strong>
+                            <ul className="list-disc pl-4">
+                              {h.record.predictions.map((x, i) => (
+                                <li key={i}>
+                                  {formatSignalType(x.signal)} · {x.scope}: {x.direction} (
+                                  {x.comparator}, {x.window_seconds}s)
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-[#5d7166]">No structured predictions returned.</p>
+                        )}
+                        {h.record.falsifiers?.length ? (
+                          <div className="mt-2">
+                            <strong>Falsifiers</strong>
+                            <ul className="list-disc pl-4">
+                              {h.record.falsifiers.map((x, i) => (
+                                <li key={i}>{x}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        {h.record.required_evidence?.length ? (
+                          <div className="mt-2">
+                            <strong>Evidence needed</strong>
+                            <ul className="list-disc pl-4">
+                              {h.record.required_evidence.map((x, i) => (
+                                <li key={i}>{x}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                        {h.record.related_test_ids?.length ? (
+                          <div className="mt-2">
+                            <strong>Candidate tests</strong>
+                            <ul className="list-disc pl-4">
+                              {h.record.related_test_ids.map((x, i) => (
+                                <li key={i}>{formatTestInfo(x).title}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                      </details>
+                    )}
                     {replayP !== undefined && (
                       <p className="mt-1.5 text-[11px] font-medium text-[#6955A4]">
                         Without skipped proof: {(replayP * 100).toFixed(1)}% (preview only)
@@ -296,35 +459,39 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
           )}
         </section>
 
-        {/* Column 2: Evidence & Proof Map */}
-        <section className="xl:col-span-5 rounded-2xl border border-[#E1DFDA] bg-white p-4 space-y-3">
+        <section className="xl:col-span-5 rounded-2xl border border-[#dce2da] bg-white p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-1 rounded-lg bg-[#F6F5F2] p-1 text-xs">
+            <div className="flex gap-1 rounded-lg bg-[#eef1ec] p-1 text-xs">
               <button
                 type="button"
+                aria-pressed={centerTab === 'evidence'}
                 onClick={() => setCenterTab('evidence')}
                 className={`px-3 py-1 rounded-md font-medium ${
-                  centerTab === 'evidence' ? 'bg-white text-[#17232B] shadow-sm' : 'text-[#5D6C73]'
+                  centerTab === 'evidence'
+                    ? 'bg-white text-[#19362d] shadow-sm'
+                    : 'text-[#5d7166]'
                 }`}
               >
-                Collected Proof ({allEvidence.length})
+                Evidence ({allEvidence.length})
               </button>
               <button
                 type="button"
+                aria-pressed={centerTab === 'lineage'}
                 onClick={() => setCenterTab('lineage')}
                 className={`px-3 py-1 rounded-md font-medium ${
-                  centerTab === 'lineage' ? 'bg-white text-[#17232B] shadow-sm' : 'text-[#5D6C73]'
+                  centerTab === 'lineage' ? 'bg-white text-[#19362d] shadow-sm' : 'text-[#5d7166]'
                 }`}
               >
-                Proof Map
+                Evidence Map
               </button>
             </div>
             {centerTab === 'evidence' && (
               <div className="flex items-center gap-2">
                 <select
+                  aria-label="Filter evidence source"
                   value={evFilter}
                   onChange={(e) => setEvFilter(e.target.value as typeof evFilter)}
-                  className="rounded-lg border border-[#C9C6BE] bg-white px-2 py-1 text-xs"
+                  className="rounded-lg border border-[#c9d2ca] bg-white px-2 py-1 text-xs"
                 >
                   <option value="all">All sources</option>
                   <option value="prometheus">Metrics</option>
@@ -349,7 +516,9 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
           {replayResult && (
             <div className="rounded-lg border border-[#6955A4]/35 bg-[#F6F4FB] px-3 py-2 text-xs text-[#4C3B7E] flex items-center justify-between gap-2">
               <span>
-                <strong>Preview only (nothing saved):</strong> hiding {replayResult.excluded_evidence_count} item(s) leaves {replayResult.independent_groups} independent proof groups.
+                <strong>Preview only (nothing saved):</strong> hiding{' '}
+                {replayResult.excluded_evidence_count} item(s) leaves{' '}
+                {replayResult.independent_groups} independent proof groups.
               </span>
               <button
                 type="button"
@@ -381,7 +550,9 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
                   <div
                     key={ev.id}
                     className={`rounded-xl border p-2.5 text-xs flex items-start justify-between gap-2 ${
-                      isExcluded ? 'border-[#6955A4]/50 bg-[#6955A4]/5' : 'border-[#E1DFDA] bg-white'
+                      isExcluded
+                        ? 'border-[#6955A4]/50 bg-[#6955A4]/5'
+                        : 'border-[#dce2da] bg-white'
                     }`}
                   >
                     <button
@@ -390,7 +561,7 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
                       className="text-left flex-1 min-w-0"
                     >
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-[#087E83]">
+                        <span className="font-semibold text-[#17685b]">
                           {formatProvider(ev.provider).split(' ')[0]}
                         </span>
                         <span className="truncate font-medium text-[#17232B]">
@@ -402,13 +573,16 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
                           </span>
                         )}
                       </div>
-                      <p className="text-[#5D6C73] truncate mt-0.5">
+                      <p className="text-[#5d7166] truncate mt-0.5">
                         {ev.measurement_value !== null && ev.measurement_value !== undefined
                           ? `${ev.measurement_value.toFixed(3)} ${ev.unit ?? ''}`
                           : ev.redacted_snippet ?? '—'}
                       </p>
                     </button>
-                    <label className="flex items-center gap-1 text-[10px] text-[#5D6C73] shrink-0 cursor-pointer" title="Exclude temporarily to preview score change">
+                    <label
+                      className="flex items-center gap-1 text-[10px] text-[#5d7166] shrink-0 cursor-pointer"
+                      title="Exclude temporarily to preview score change"
+                    >
                       <input
                         type="checkbox"
                         checked={isExcluded}
@@ -423,10 +597,9 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
           )}
         </section>
 
-        {/* Column 3: Recommended Next Step */}
         <section className="xl:col-span-3 space-y-4">
-          <div className="rounded-2xl border border-[#E1DFDA] bg-white p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-[#17232B]">Next Step</h2>
+          <div className="rounded-2xl border border-[#dce2da] bg-white p-4 space-y-3">
+            <h2 className="text-sm font-semibold text-[#19362d]">Next Step</h2>
 
             {recommendedTest ? (
               <div className="rounded-xl border border-[#6955A4]/50 bg-[#F6F4FB] p-3.5 space-y-2">
@@ -439,43 +612,61 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
                 <p className="text-xs text-[#34434B]">
                   {formatTestInfo(recommendedTest.test_id).description}
                 </p>
-                <p className="text-[11px] text-[#5D6C73]">
+                <p className="text-[11px] text-[#5d7166]">
                   Read-only · Cost: <strong>{recommendedTest.cost_units}</strong> units
                 </p>
                 <button
                   type="button"
-                  disabled={!canMutate || busy}
-                  onClick={() => handleRunTest(recommendedTest.test_id, recommendedTest.cost_units)}
+                  disabled={
+                    !canMutate ||
+                    busy ||
+                    Number(budget.tests_used ?? 0) >= Number(budget.max_tests ?? 6) ||
+                    Number(budget.cost_used ?? 0) + recommendedTest.cost_units >
+                      Number(budget.max_cost_units ?? 10)
+                  }
+                  onClick={() =>
+                    handleRunTest(recommendedTest.test_id, recommendedTest.cost_units)
+                  }
                   className="w-full rounded-lg bg-[#6955A4] px-3 py-2 text-xs font-medium text-white hover:bg-[#584590] disabled:opacity-40"
                 >
                   Run this check
                 </button>
               </div>
             ) : (
-              <p className="text-xs text-[#5D6C73]">
-                No specific check recommended yet. Click <strong>Analyze Incident</strong> or pick a manual check below.
+              <p className="text-xs text-[#5d7166]">
+                No specific check recommended. Click <strong>Analyze Incident</strong> or pick a
+                manual check below.
               </p>
             )}
 
             <details className="pt-1">
-              <summary className="text-xs font-medium text-[#5D6C73] cursor-pointer hover:text-[#17232B]">
+              <summary className="text-xs font-medium text-[#5d7166] cursor-pointer hover:text-[#17232B]">
                 More diagnostic checks ({otherTests.length})
               </summary>
               <div className="space-y-2 mt-2.5">
                 {otherTests.map((t) => {
                   const info = formatTestInfo(t.test_id);
                   return (
-                    <div key={t.test_id} className="rounded-lg border border-[#E1DFDA] p-2.5 text-xs space-y-1.5">
+                    <div
+                      key={t.test_id}
+                      className="rounded-lg border border-[#dce2da] p-2.5 text-xs space-y-1.5"
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-[#17232B]">{info.title}</span>
-                        <span className="text-[#5D6C73]">{t.cost_units}u</span>
+                        <span className="text-[#5d7166]">{t.cost_units}u</span>
                       </div>
-                      <p className="text-[11px] text-[#5D6C73]">{info.description}</p>
+                      <p className="text-[11px] text-[#5d7166]">{info.description}</p>
                       <button
                         type="button"
-                        disabled={!canMutate || busy}
+                        disabled={
+                          !canMutate ||
+                          busy ||
+                          Number(budget.tests_used ?? 0) >= Number(budget.max_tests ?? 6) ||
+                          Number(budget.cost_used ?? 0) + t.cost_units >
+                            Number(budget.max_cost_units ?? 10)
+                        }
                         onClick={() => handleRunTest(t.test_id, t.cost_units)}
-                        className="w-full rounded border border-[#C9C6BE] bg-white px-2 py-1 text-xs font-medium hover:bg-[#F6F5F2] disabled:opacity-40"
+                        className="w-full rounded border border-[#c9d2ca] bg-white px-2 py-1 text-xs font-medium hover:bg-[#f4f5f1] disabled:opacity-40"
                       >
                         Run read-only check
                       </button>
@@ -488,7 +679,6 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
         </section>
       </div>
 
-      {/* Evidence Detail Drawer */}
       {selectedEvidence && (
         <div
           role="dialog"
@@ -496,47 +686,66 @@ export function WorkbenchView({ user, incident, onBack }: WorkbenchViewProps) {
           aria-label="Evidence detail"
           className="fixed inset-0 z-50 bg-black/30 flex justify-end"
           onClick={() => setSelectedEvidence(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setSelectedEvidence(null);
+          }}
         >
           <div
             className="w-full max-w-md bg-white h-full p-5 overflow-y-auto shadow-xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#E1DFDA] pb-3">
-              <h3 className="text-sm font-semibold text-[#17232B]">Proof Details</h3>
+            <div className="flex items-center justify-between border-b border-[#dce2da] pb-3">
+              <h3 className="text-sm font-semibold text-[#19362d]">Proof Details</h3>
               <button
                 type="button"
+                autoFocus
                 onClick={() => setSelectedEvidence(null)}
-                className="rounded-lg border border-[#C9C6BE] px-2.5 py-1 text-xs hover:bg-[#F6F5F2]"
+                className="rounded-lg border border-[#c9d2ca] px-2.5 py-1 text-xs hover:bg-[#f4f5f1]"
               >
                 Close
               </button>
             </div>
 
             <div className="space-y-2 text-sm">
-              <p className="font-semibold text-[#17232B]">
+              <p className="font-semibold text-[#19362d]">
                 {formatSignalType(selectedEvidence.signal_type)}
               </p>
-              <p className="text-xs text-[#5D6C73]">
+              <p className="text-xs text-[#5d7166]">
                 From <strong>{formatProvider(selectedEvidence.provider)}</strong> · Service:{' '}
                 <strong>{selectedEvidence.service_id ?? '—'}</strong>
               </p>
-              <div className="rounded-xl bg-[#F6F5F2] border border-[#E1DFDA] p-3 text-xs font-mono-id whitespace-pre-wrap break-all">
-                {selectedEvidence.measurement_value !== null && selectedEvidence.measurement_value !== undefined
+              <div className="rounded-xl bg-[#f4f5f1] border border-[#dce2da] p-3 text-xs font-mono-id whitespace-pre-wrap break-all">
+                {selectedEvidence.measurement_value !== null &&
+                selectedEvidence.measurement_value !== undefined
                   ? `${selectedEvidence.measurement_value} ${selectedEvidence.unit ?? ''}`
                   : selectedEvidence.redacted_snippet ?? 'No content recorded.'}
               </div>
               <p className="text-xs text-[#34434B]">{selectedEvidence.provenance_reason}</p>
             </div>
 
-            <details className="rounded-lg border border-[#E1DFDA] p-3 text-xs">
-              <summary className="cursor-pointer font-medium text-[#5D6C73]">
+            <details open={expert || undefined} className="rounded-lg border border-[#dce2da] p-3 text-xs">
+              <summary className="cursor-pointer font-medium text-[#5d7166]">
                 Technical provenance details
               </summary>
               <dl className="space-y-2 mt-2.5">
-                <div><dt className="text-[#5D6C73]">Observation ID</dt><dd className="font-mono-id break-all">{selectedEvidence.id}</dd></div>
-                <div><dt className="text-[#5D6C73]">Trace / Span ID</dt><dd className="font-mono-id break-all">{selectedEvidence.trace_id ?? '—'} / {selectedEvidence.span_id ?? '—'}</dd></div>
-                <div><dt className="text-[#5D6C73]">Fingerprint Hash</dt><dd className="font-mono-id break-all">{selectedEvidence.canonical_hash}</dd></div>
-                <div><dt className="text-[#5D6C73]">Query Reference</dt><dd className="font-mono-id break-all">{selectedEvidence.query_ref ?? '—'}</dd></div>
+                <div>
+                  <dt className="text-[#5d7166]">Evidence ID</dt>
+                  <dd className="font-mono-id break-all">{selectedEvidence.id}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#5d7166]">Trace / Span ID</dt>
+                  <dd className="font-mono-id break-all">
+                    {selectedEvidence.trace_id ?? '—'} / {selectedEvidence.span_id ?? '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[#5d7166]">Fingerprint Hash</dt>
+                  <dd className="font-mono-id break-all">{selectedEvidence.canonical_hash}</dd>
+                </div>
+                <div>
+                  <dt className="text-[#5d7166]">Query Reference</dt>
+                  <dd className="font-mono-id break-all">{selectedEvidence.query_ref ?? '—'}</dd>
+                </div>
               </dl>
             </details>
           </div>

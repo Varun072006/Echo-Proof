@@ -13,15 +13,18 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
 
   if (nodes.length === 0) {
     return (
-      <p className="text-sm text-[#5D6C73] py-6 text-center border border-dashed border-[#E1DFDA] rounded-lg">
+      <p className="text-sm text-[#5d7166] py-6 text-center border border-dashed border-[#d9e1d8] rounded-lg">
         No evidence collected yet to map.
       </p>
     );
   }
 
-  const copyTargets = new Set(edges.map((e) => e.target));
-  const roots = nodes.filter((n) => !n.origin_observation_id && !copyTargets.has(n.id));
-  const copies = nodes.filter((n) => n.origin_observation_id || copyTargets.has(n.id));
+  const copyTargets = new Set(
+    edges.filter((e) => e.edge_type !== 'PROBABLE_DEPENDENCE').map((e) => e.target),
+  );
+  const softLinkCount = edges.filter((e) => e.edge_type === 'PROBABLE_DEPENDENCE').length;
+  const roots = nodes.filter((n) => !copyTargets.has(n.id));
+  const copies = nodes.filter((n) => copyTargets.has(n.id));
 
   const positions = new Map<string, { x: number; y: number }>();
   const colWidth = 152;
@@ -38,26 +41,32 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-[#5D6C73]">
-        Green boxes are <strong>original pieces of proof</strong>. Amber boxes below are{' '}
-        <strong>repeated copies</strong> that we automatically ignore so they can&apos;t inflate confidence.
-        Click any box to inspect it.
+      <p className="text-xs text-[#5d7166]">
+        Green boxes have no confirmed duplicate link. Amber boxes are linked copies or derivations.
+        Dashed violet links indicate probable dependence, not confirmed copies. Click any box to
+        inspect it.
       </p>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5D6C73]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5d7166]">
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-[#087E83]" /> Original proof ({roots.length})
+            <span className="w-3 h-3 rounded-sm bg-[#17685b]" /> Original proof ({roots.length})
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-sm bg-[#A86516]" /> Repeated copy ({copies.length})
           </span>
+          {softLinkCount > 0 && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-4 border-t-2 border-dashed border-[#6955A4]" /> Probable dependence (
+              {softLinkCount})
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-            className="rounded border border-[#C9C6BE] bg-white px-2 py-0.5 hover:bg-[#F6F5F2]"
+            className="rounded border border-[#c9d2ca] bg-white px-2 py-0.5 hover:bg-[#f4f5f1]"
             aria-label="Zoom out map"
           >
             −
@@ -66,7 +75,7 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
-            className="rounded border border-[#C9C6BE] bg-white px-2 py-0.5 hover:bg-[#F6F5F2]"
+            className="rounded border border-[#c9d2ca] bg-white px-2 py-0.5 hover:bg-[#f4f5f1]"
             aria-label="Zoom in map"
           >
             +
@@ -74,16 +83,16 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
           <button
             type="button"
             onClick={() => setZoom(1)}
-            className="rounded border border-[#C9C6BE] bg-white px-2 py-0.5 hover:bg-[#F6F5F2]"
+            className="rounded border border-[#c9d2ca] bg-white px-2 py-0.5 hover:bg-[#f4f5f1]"
           >
             Reset
           </button>
         </div>
       </div>
 
-      <div className="overflow-auto rounded-xl border border-[#E1DFDA] bg-[#FAF9F6] p-2">
+      <div className="overflow-auto rounded-xl border border-[#dce2da] bg-[#fafbf8] p-2">
         <svg
-          role="img"
+          role="group"
           aria-label="Proof origin map showing original observations and repeated copies"
           width={Math.round(svgWidth * zoom)}
           height={Math.round(svgHeight * zoom)}
@@ -112,18 +121,22 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
           {nodes.map((node) => {
             const pos = positions.get(node.id);
             if (!pos) return null;
-            const isCopy = Boolean(node.origin_observation_id) || copyTargets.has(node.id);
-            const fill = isCopy ? '#FFF8EE' : '#EFF9F9';
-            const stroke = isCopy ? '#A86516' : '#087E83';
+            const isCopy = copyTargets.has(node.id);
+            const fill = isCopy ? '#FFF8EE' : '#eff7f4';
+            const stroke = isCopy ? '#A86516' : '#17685b';
             return (
               <g
                 key={node.id}
                 transform={`translate(${pos.x - 66}, ${pos.y - 22})`}
                 role="button"
+                aria-label={`${formatProvider(node.provider)} ${formatSignalType(node.signal_type)}`}
                 tabIndex={0}
                 onClick={() => onSelectNode(node.id)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') onSelectNode(node.id);
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectNode(node.id);
+                  }
                 }}
                 className="cursor-pointer"
               >
@@ -131,7 +144,7 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
                 <text x="9" y="18" fontSize="10" fontWeight="600" fill="#17232B">
                   {formatProvider(node.provider).split(' ')[0]}
                 </text>
-                <text x="9" y="33" fontSize="9.5" fill="#5D6C73">
+                <text x="9" y="33" fontSize="9.5" fill="#5d7166">
                   {formatSignalType(node.signal_type).slice(0, 20)}
                 </text>
               </g>
@@ -140,19 +153,19 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
         </svg>
       </div>
 
-      <details className="rounded-lg border border-[#E1DFDA] bg-white p-3">
-        <summary className="text-xs font-medium cursor-pointer text-[#5D6C73]">
+      <details className="rounded-lg border border-[#dce2da] bg-white p-3">
+        <summary className="text-xs font-medium cursor-pointer text-[#5d7166]">
           Technical connection list ({edges.length} links across {nodes.length} items)
         </summary>
         {edges.length === 0 ? (
-          <p className="text-xs text-[#5D6C73] mt-2">
-            Every collected item is currently independent (no duplicate links detected).
+          <p className="text-xs text-[#5d7166] mt-2">
+            No duplicate or dependence links were detected; this does not establish independence.
           </p>
         ) : (
           <div className="overflow-x-auto mt-2">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[#E1DFDA] text-[#5D6C73]">
+                <tr className="border-b border-[#dce2da] text-[#5d7166]">
                   <th className="py-1.5 pr-3">Link Type</th>
                   <th className="py-1.5 pr-3">From</th>
                   <th className="py-1.5 pr-3">To</th>
@@ -161,11 +174,11 @@ export function LineageGraphView({ nodes, edges, onSelectNode }: LineageGraphVie
               </thead>
               <tbody>
                 {edges.map((e, i) => (
-                  <tr key={`${e.source}-${e.target}-${i}`} className="border-b border-[#EFECE6]">
+                  <tr key={`${e.source}-${e.target}-${i}`} className="border-b border-[#eef1ec]">
                     <td className="py-1.5 pr-3 font-mono-id">{e.edge_type}</td>
                     <td className="py-1.5 pr-3 font-mono-id">{e.source.slice(0, 8)}…</td>
                     <td className="py-1.5 pr-3 font-mono-id">{e.target.slice(0, 8)}…</td>
-                    <td className="py-1.5 text-[#5D6C73]">{e.rationale}</td>
+                    <td className="py-1.5 text-[#5d7166]">{e.rationale}</td>
                   </tr>
                 ))}
               </tbody>

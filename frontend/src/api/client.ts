@@ -20,6 +20,19 @@ export interface HypothesisItem {
   is_unknown: boolean;
   distinctness_score: number | null;
   rejection_reason: string | null;
+  record?: {
+    assumptions?: string[];
+    required_evidence?: string[];
+    predictions?: Array<{
+      signal: string;
+      scope: string;
+      direction: string;
+      comparator: string;
+      window_seconds: number;
+    }>;
+    falsifiers?: string[];
+    related_test_ids?: string[];
+  };
   claim_counts: {
     support: number;
     contradict: number;

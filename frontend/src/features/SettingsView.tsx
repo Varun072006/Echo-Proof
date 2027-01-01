@@ -68,10 +68,10 @@ export function SettingsView({ user }: SettingsViewProps) {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <section className="lg:col-span-2 rounded-2xl border border-[#E1DFDA] bg-white p-5 space-y-4">
+        <section className="lg:col-span-2 rounded-2xl border border-[#dce2da] bg-white p-5 space-y-4">
           <div>
-            <h1 className="text-lg font-semibold text-[#17232B]">Connected Data Sources</h1>
-            <p className="text-xs text-[#5D6C73]">
+            <h1 className="text-lg font-semibold text-[#19362d]">Connected Data Sources</h1>
+            <p className="text-xs text-[#5d7166]">
               ECHO-PROOF only reads telemetry — it never restarts or modifies your services.
             </p>
           </div>
@@ -100,7 +100,7 @@ export function SettingsView({ user }: SettingsViewProps) {
                         <td className="py-3 pr-3">
                           <span
                             className={`inline-block rounded-full px-2.5 py-0.5 font-medium ${
-                              hs.ok ? 'bg-[#087E83]/12 text-[#065F63]' : 'bg-[#A86516]/12 text-[#8A510E]'
+                              hs.ok ? 'bg-[#17685b]/12 text-[#173a31]' : 'bg-[#A86516]/12 text-[#8A510E]'
                             }`}
                           >
                             {hs.label}
@@ -125,8 +125,8 @@ export function SettingsView({ user }: SettingsViewProps) {
           )}
         </section>
 
-        <section className="rounded-2xl border border-[#E1DFDA] bg-white p-5">
-          <h2 className="text-base font-semibold mb-1">Add Data Source</h2>
+        <section className="rounded-2xl border border-[#dce2da] bg-white p-5">
+          <h2 className="text-base font-semibold text-[#19362d] mb-1">Add Data Source</h2>
           <p className="text-xs text-[#5D6C73] mb-4">
             {isAdmin
               ? 'Only approved internal hosts and ports are allowed for security.'
@@ -180,7 +180,7 @@ export function SettingsView({ user }: SettingsViewProps) {
             <button
               type="submit"
               disabled={!isAdmin || creating}
-              className="w-full rounded-lg bg-[#087E83] px-3 py-2 text-sm font-medium text-white hover:bg-[#06696D] disabled:opacity-50"
+              className="w-full rounded-lg bg-[#17685b] px-3 py-2 text-sm font-medium text-white hover:bg-[#125449] disabled:opacity-50"
             >
               {creating ? 'Adding…' : 'Create integration'}
             </button>
@@ -188,7 +188,7 @@ export function SettingsView({ user }: SettingsViewProps) {
         </section>
       </div>
 
-      <details className="rounded-2xl border border-[#E1DFDA] bg-white p-5 text-xs text-[#34434B]">
+      <details className="rounded-2xl border border-[#dce2da] bg-white p-5 text-xs text-[#34434B]">
         <summary className="text-sm font-semibold text-[#17232B] cursor-pointer">
           Advanced: Webhook & Sandbox Security Details
         </summary>

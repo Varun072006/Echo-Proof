@@ -86,14 +86,14 @@ export function formatDecisionHeadline(outcome?: string): {
   switch (outcome) {
     case 'SELECT':
       return {
-        badge: 'Root Cause Identified',
-        headline: 'Strong, verified evidence points to one cause.',
+        badge: 'Best supported cause',
+        headline: 'Available evidence supports one explanation most strongly.',
         summary: 'All confidence, margin, and calibration checks passed.',
         tone: 'teal',
       };
     case 'SYNTHESIZE':
       return {
-        badge: 'Combined Cause Identified',
+        badge: 'Combined explanation',
         headline: 'Multiple linked causes explain this incident together.',
         summary: 'Backed by joint causal evidence rather than adding probabilities.',
         tone: 'teal',
@@ -214,7 +214,7 @@ export function formatEventTitle(outcome: string): string {
 export function formatPlannerName(name: string): string {
   switch (name) {
     case 'two_step_risk_lookahead':
-      return '2-Step Lookahead (Recommended)';
+      return '2-Step Lookahead';
     case 'rl_tabular_q':
       return 'RL Policy (Experimental)';
     case 'greedy_eig':

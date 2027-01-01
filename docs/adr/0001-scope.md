@@ -24,7 +24,7 @@ We are building a reproducible, security-hardened, evidence-grounded incident RC
 - **Modular monolith + separate worker process** sharing one backend image (`backend/`).
 - **PostgreSQL** serves as both relational persistence and durable job queue (`FOR UPDATE SKIP LOCKED` + leases + retry/DLQ). Redis is intentionally omitted to avoid extra moving parts.
 - **Python 3.12** managed via `uv` (`uv.lock`), FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, psycopg v3, httpx, NumPy, SciPy, scikit-learn, NetworkX, Gymnasium.
-- **React + TypeScript + Vite**, Tailwind CSS, Radix primitives, TanStack Query, React Flow, ECharts, managed via `pnpm` (or `npm`, locked to one package manager — defaulting to `pnpm` v11.11.0 installed locally).
+- **React + TypeScript + Vite**, Tailwind CSS, Radix primitives, TanStack Query, React Flow, ECharts, managed via `npm` (locked with `package-lock.json` and `npm ci`; migrated from `pnpm` v11.11.0).
 - **Caddy** reverse proxy in Compose for same-origin UI/API routing and HTTPS termination in deployed mode.
 - **LLM Adapter**: Gemini structured-output adapter (via current documented SDK, opt-in) + optional OpenAI-compatible local adapter. Default when unconfigured is deterministic template mode explicitly labeled `DEGRADED` — no fabricated AI output.
 - **RL Policy**: Seeded finite-horizon tabular Q-learning (or linear Q if discretized state grows too large) evaluated against random, cheap, greedy EIG, and 2-step risk lookahead. If RL underperforms at matched risk/coverage, default remains 2-step risk lookahead and report honestly.

@@ -165,7 +165,7 @@ echo-proof/
   AGENTS.md  README.md  .env.example  compose.yaml  compose.lab.yaml
   docs/{architecture.md,adr/,contracts/,security.md,runbook.md,demo.md,build-status.md}
   backend/{pyproject.toml,uv.lock,app/{main.py,config.py,api/,auth/,db/,jobs/,domain/,adapters/,services/},migrations/,tests/{unit,property,integration,security}}
-  frontend/{package.json,pnpm-lock.yaml,src/{app,api,components,features,styles},tests/}
+  frontend/{package.json,package-lock.json,src/{app,api,components,features,styles},tests/}
   lab/{gateway,checkout,payment,loadgen,controller,observability}
   ml/{env.py,train.py,policy.py,calibrate.py,baselines.py,evaluate.py,tests/}
   datasets/{README.md,manifests/,fixtures/}

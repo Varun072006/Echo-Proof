@@ -54,11 +54,11 @@ uv run python -m app.cli bootstrap-admin --email admin@example.local --workspace
 ### Frontend (`frontend/`)
 ```powershell
 cd frontend
-pnpm install
-pnpm run lint
-pnpm run typecheck
-pnpm run test
-pnpm run build
+npm ci
+npm run lint
+npm run typecheck
+npm run test
+npm run build
 ```
 
 ### Docker Compose (Default Profile)

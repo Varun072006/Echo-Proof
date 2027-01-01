@@ -2,7 +2,7 @@
 
 > Updated at every phase gate with **actual** executed commands, pass/fail/not-run outcomes, known limitations, and screenshots/logs. Never fabricate results.
 
-Last updated: `2026-12-30` (**Phase 6 Demo Release Complete — Frozen for Review**)
+Last updated: `2027-01-01` (**npm Migration, Evidence Desk UI Patch Integration & Audit Validation Complete — see [integration-report.md](integration-report.md)**)
 
 ---
 

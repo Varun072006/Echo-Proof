@@ -5,9 +5,10 @@ import { formatEventTitle, formatReasonCode } from '../utils/labels';
 
 interface AuditTimelineViewProps {
   incident: IncidentSummary | null;
+  expert?: boolean;
 }
 
-export function AuditTimelineView({ incident }: AuditTimelineViewProps) {
+export function AuditTimelineView({ incident, expert = false }: AuditTimelineViewProps) {
   const runId = incident?.latest_run_id ?? null;
   const [sseStatus, setSseStatus] = useState<'idle' | 'connected' | 'fallback'>('idle');
   const [liveEvents, setLiveEvents] = useState<DecisionEventDTO[]>([]);
@@ -121,7 +122,7 @@ export function AuditTimelineView({ incident }: AuditTimelineViewProps) {
                   ))}
                 </ul>
               )}
-              <details className="pt-1">
+              <details open={expert || undefined} className="pt-1">
                 <summary className="cursor-pointer text-[11px] text-[#5D6C73]">
                   View raw record
                 </summary>

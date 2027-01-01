@@ -80,10 +80,11 @@ uv run python ../scripts/bench_phase5.py
 
 # Frontend lint, typecheck, unit tests, production build
 cd ..\frontend
-pnpm run lint
-pnpm run typecheck
-pnpm run test
-pnpm run build
+npm ci
+npm run lint
+npm run typecheck
+npm run test
+npm run build
 
 # ML unit tests, multi-seed Q-learning, calibration & held-out evaluation
 cd ..\ml

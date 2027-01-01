@@ -40,3 +40,60 @@ body {
   outline: 2px solid var(--ep-evidence);
   outline-offset: 2px;
 }
+
+/* Evidence Desk: forest-green & quiet neutral workbench, no decorative dashboard noise. */
+.desk-shell { min-height: 100vh; display: grid; grid-template-columns: 232px minmax(0,1fr); background: #f4f5f1; }
+.desk-sidebar { background: #142b2d; color:#dceae6; display:flex; flex-direction:column; padding:24px 16px 16px; position:sticky; top:0; height:100vh; }
+.desk-brand { display:flex; gap:12px; align-items:center; padding:0 7px 28px; }
+.desk-mark { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; color:#b9e8d3; background:#254844; flex-shrink:0; }
+.desk-mark svg { width:34px; height:34px; }
+.desk-brand-name { font-size:23px; font-weight:750; letter-spacing:-1.6px; line-height:1; color:#fff; }
+.desk-brand-name span { color:#abdfc8; }
+.desk-brand-sub { margin-top:5px; font-size:11px; letter-spacing:.07em; color:#a0b9b1; }
+.desk-workspace { margin:0 4px 20px; padding:12px; background:#203c3c; border:1px solid #31504d; border-radius:10px; display:grid; gap:5px; }
+.desk-workspace span { font-size:10px; color:#a6beb6; letter-spacing:.09em; text-transform:uppercase; }
+.desk-workspace strong { font-size:13px; color:#f0f5f2; overflow-wrap:anywhere; }
+.desk-nav { display:grid; gap:5px; }
+.desk-nav-item { display:flex; align-items:center; gap:12px; text-align:left; padding:12px; border-radius:9px; font-size:14px; font-weight:500; color:#b9d0c8; transition:background .16s,color .16s; }
+.desk-nav-item svg { width:19px; height:19px; flex:none; }
+.desk-nav-item:hover { background:#254644; color:#fff; }
+.desk-nav-item.is-active { background:#d6e9dc; color:#173a31; font-weight:650; }
+.desk-sidebar-footer { margin-top:auto; border-top:1px solid #38504c; padding-top:16px; display:flex; align-items:center; gap:9px; }
+.desk-avatar { height:32px; width:32px; flex:none; border-radius:50%; display:grid; place-items:center; background:#385b50;color:#fff;font-weight:700; }
+.desk-account { min-width:0; flex:1; display:grid; gap:2px; }
+.desk-account strong { font-size:12px; color:#fff; overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.desk-account span { color:#a9c0b8;font-size:11px; }
+.desk-signout { color:#bad0c9; padding:6px; border-radius:7px; flex:none; }
+.desk-signout:hover { background:#38504c;color:#fff; }
+.desk-signout svg { width:20px;height:20px; }
+.desk-sidebar-error { font-size:12px;color:#f5b4a8;margin-top:8px; }
+.desk-content { min-width:0; }
+.desk-topbar { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:18px 32px; border-bottom:1px solid #dce0d9; background:#fbfcf9; }
+.desk-topbar strong { display:block;font-size:15px;font-weight:650;margin-top:3px; }
+.desk-breadcrumb { font-size:11px;color:#62716b;overflow-wrap:anywhere; }
+.desk-main { padding:28px 32px 42px;max-width:1600px;margin:auto; }
+.desk-mode { display:flex; border:1px solid #d6ddd7; background:#eef1ec; border-radius:9px; padding:3px;flex:none; }
+.desk-mode button { padding:7px 12px; border-radius:6px;font-size:12px;font-weight:650;color:#607269; }
+.desk-mode button[aria-pressed=true] { background:#fff;box-shadow:0 1px 3px #132b2115;color:#205b49; }
+.desk-empty { padding:64px 20px; text-align:center;border:1px dashed #c9d2ca;border-radius:18px;background:#fff; }
+.desk-empty h1 {font-size:24px;font-weight:700;}
+.desk-empty p {color:#66766d;margin:8px auto 22px;max-width:440px;}
+.desk-primary {background:#17685b;color:#fff;padding:11px 18px;border-radius:9px;font-size:14px;font-weight:600;}
+.desk-primary:hover:not(:disabled) {background:#125449;}
+.desk-skip {position:absolute;left:-10000px;z-index:100;padding:10px;background:white;color:#142b2d;}
+.desk-skip:focus {left:14px;top:10px;}
+.desk-intro { display:flex; align-items:center; justify-content:space-between; gap:22px; padding:24px 26px; border:1px solid #d9e1d8; border-radius:18px; background:#fcfdf9; }
+.desk-intro h1 {font-size:30px;line-height:1.1;letter-spacing:-.9px;font-weight:760;color:#19362d;}
+.desk-intro p {font-size:14px;line-height:1.55;color:#5d7166;margin-top:8px;max-width:570px;}
+.desk-intro details {font-size:12px;color:#1b6252;max-width:320px;flex:0 1 260px;border-left:1px solid #dce4da;padding-left:20px;}
+.desk-intro summary {font-weight:650;cursor:pointer;}
+.desk-intro ol {padding:8px 0 0 18px;list-style:decimal;color:#4e6259;line-height:1.7;}
+.desk-guided-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;}
+.desk-guided-card {min-width:0;background:#fff;border:1px solid #dce2da;border-radius:13px;padding:16px;overflow-wrap:anywhere;}
+.desk-guided-card small {font-size:11px;color:#65786e;display:block;font-weight:700;}
+.desk-guided-card strong {font-size:19px;display:block;line-height:1.25;letter-spacing:-.25px;margin:6px 0;}
+.desk-guided-card p {font-size:12px;color:#64746d;line-height:1.5;}
+.desk-shell button:not(:disabled), .desk-shell summary {cursor:pointer;}
+@media(min-width:1450px){.desk-main{padding:32px 42px;}}
+@media(max-width:1050px){.desk-shell{grid-template-columns:195px minmax(0,1fr)}.desk-sidebar{padding:20px 12px 15px}.desk-main{padding:22px 20px}.desk-topbar{padding:15px 20px}.desk-intro h1{font-size:27px}}
+@media(max-width:720px){.desk-shell{display:block}.desk-sidebar{position:relative;height:auto;padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}.desk-brand{padding:0;gap:8px}.desk-mark{width:32px;height:32px}.desk-mark svg{width:28px;height:28px}.desk-brand-name{font-size:20px}.desk-brand-sub{font-size:10px}.desk-workspace{display:none}.desk-nav{grid-column:1/-1;display:flex;overflow:auto;gap:6px;grid-row:2}.desk-nav-item{flex:none;padding:9px 10px;font-size:12px;gap:6px}.desk-nav-item svg{width:16px;height:16px}.desk-sidebar-footer{margin:0;padding:0;border:0}.desk-avatar{display:none}.desk-account{max-width:95px}.desk-account strong{font-size:11px}.desk-account span{font-size:10px}.desk-topbar{padding:12px 14px}.desk-topbar strong{font-size:12px}.desk-breadcrumb{font-size:10px}.desk-mode button{font-size:11px;padding:6px 8px}.desk-main{padding:16px 14px 30px}.desk-intro{display:block;padding:19px}.desk-intro h1{font-size:25px}.desk-intro details{margin-top:15px;border-left:none;border-top:1px solid #dce4da;padding:12px 0 0;max-width:none}.desk-guided-grid{grid-template-columns:1fr}.desk-intro p{font-size:13px}}
